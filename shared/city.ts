@@ -49,6 +49,9 @@ export interface City {
    * grass stays green.
    */
   seasons?: 'north' | 'south' | 'evergreen';
+  /** how numbers and times are written: "us" (the default) is °F, mph, feet and a 12-hour clock with the month first;
+   * "metric" is °C, km/h, metres and a 24-hour clock with the day first. The words stay English either way. */
+  units?: 'us' | 'metric';
   view: { open: Pose; openPhone?: Pose };
   /** saved views offered under Places */
   places?: [string, Partial<Pose>][];
@@ -132,6 +135,7 @@ export function check(c: any, id: string): City {
   try { new Intl.DateTimeFormat('en', { timeZone: c.tz }); } catch { bad(`"tz" is not a time zone name: ${c.tz}`); }
   if (!c.view?.open || !['x', 'z', 'dist', 'az', 'tilt'].every((k) => typeof c.view.open[k] === 'number')) bad('"view.open" needs x, z, dist, az and tilt');
   const web = (v: unknown) => { try { return typeof v === 'string' && new URL(v).protocol === 'https:'; } catch { return false; } };
+  if (c.units !== undefined && c.units !== 'us' && c.units !== 'metric') bad('"units" is "us" or "metric"');
   if (c.by !== undefined && (typeof c.by?.name !== 'string' || !c.by.name || (c.by.url !== undefined && !web(c.by.url)))) bad('"by" needs a name, and its "url" must be an https address');
   if (c.home !== undefined && !web(c.home)) bad('"home" must be an https address');
   if (c.repo !== undefined && !web(c.repo)) bad('"repo" must be an https address');

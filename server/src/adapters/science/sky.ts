@@ -1,6 +1,7 @@
 import { defineAdapter, ts, localDate, localOffsetMs } from '../../core/adapter.ts';
 import { CENTER, type CityEvent, type Entity } from '../../../../shared/model.ts';
 import { CITY } from '../../../../shared/city.ts';
+import { HM, LOCALE } from '../../../../shared/units.ts';
 import { fromOmm, look, sgp4, subpoint, sunlit, sunVec, type Elements, type Vec } from './_orbit.ts';
 import { altaz, crossing, elongation, moon, moonEcl, planet, PLANETS, separation, sun, sunEcl, topo, T } from './_astro.ts';
 
@@ -8,8 +9,8 @@ export const { lat: LAT, lon: LON } = CENTER, SKY = `${CITY.name} sky`;
 const R1 = (v: number) => Math.round(v * 10) / 10;
 const COMPASS = ['north', 'north-northeast', 'northeast', 'east-northeast', 'east', 'east-southeast', 'southeast', 'south-southeast', 'south', 'south-southwest', 'southwest', 'west-southwest', 'west', 'west-northwest', 'northwest', 'north-northwest'];
 export const dir = (az: number) => COMPASS[Math.round((az % 360) / 22.5) % 16];
-export const clock = (t: number) => new Intl.DateTimeFormat('en-US', { timeZone: CITY.tz, hour: 'numeric', minute: '2-digit' }).format(t);
-export const day = (t: number) => new Intl.DateTimeFormat('en-US', { timeZone: CITY.tz, weekday: 'short', month: 'short', day: 'numeric' }).format(t);
+export const clock = (t: number) => new Intl.DateTimeFormat(LOCALE, { timeZone: CITY.tz, ...HM }).format(t);
+export const day = (t: number) => new Intl.DateTimeFormat(LOCALE, { timeZone: CITY.tz, weekday: 'short', month: 'short', day: 'numeric' }).format(t);
 export const sunEl = (t: number) => look(sunVec(t), t, LAT, LON).el;
 
 const FAMOUS: Record<number, string> = { 25544: 'International Space Station', 48274: 'Tiangong space station', 20580: 'Hubble Space Telescope' };
