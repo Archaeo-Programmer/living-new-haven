@@ -1,0 +1,14 @@
+name: Something my city needed from the engine
+description: You had to edit a file outside cities/<id>/ to make your city work, or could not do something at all.
+labels: [enhancement]
+body:
+  - type: input
+    id: city
+    attributes: { label: Your city, description: "And a link to your fork, if it is public." }
+  - type: textarea
+    id: need
+    attributes: { label: What the city needed, description: "For example: metric units, a second airport, a layer left out of the panel." }
+    validations: { required: true }
+  - type: textarea
+    id: edit
+    attributes: { label: What you changed, description: "The engine files you edited, or a link to the commit. Leave empty if you could not do it." }

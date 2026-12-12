@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A question about starting a city
+    url: https://github.com/RealMithrandir/living-boston/discussions/categories/q-a
+    about: Ask in Discussions. Others building cities read it too.
+  - name: Add a city to the globe, or ask for one
+    url: https://github.com/RealMithrandir/living-world#add-a-city
+    about: The list of cities is kept in Living World.

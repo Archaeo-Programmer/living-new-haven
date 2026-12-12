@@ -1,7 +1,8 @@
 // Start a new city:  npm run new-city -- <id> "<Name>" <lat> <lon> [half-width in km, default 14]
 //   npm run new-city -- seattle "Seattle" 47.6062 -122.3321
 // Writes cities/<id>/city.json and bake.json. The nearest airport with scheduled flights and its runway ends are
-// looked up in OurAirports (public domain), and the time zone and OpenStreetMap extract are guessed; check them all.
+// looked up in OurAirports (public domain), the time zone at Open-Meteo and the OpenStreetMap extract in Geofabrik's
+// index; check them all.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +15,7 @@ if (!(lat >= -85 && lat <= 85 && lon >= -180 && lon <= 180 && km >= 2 && km <= 6
 const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'cities', id);
 if (existsSync(join(dir, 'city.json'))) fail(`cities/${id}/city.json already exists`);
 
+const OSM_UNSET = 'https://download.geofabrik.de/REGION-latest.osm.pbf';
 const UA = { 'user-agent': 'open-data-client/1.0' }, r4 = (v) => +v.toFixed(4);
 const dLat = km / 111.2, dLon = km / (111.32 * Math.cos((lat * Math.PI) / 180));
 const dist = (a, b, c, d) => Math.hypot((a - c) * 111.2, (b - d) * 111.32 * Math.cos((a * Math.PI) / 180));
@@ -42,6 +44,26 @@ let tz = 'UTC';
 try { const j = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m&timezone=auto`, { headers: UA })).json(); if (j.timezone) tz = j.timezone; } catch { note.push('the time zone lookup failed: set "tz" by hand.'); }
 
 const bounds = { south: r4(lat - dLat), west: r4(lon - dLon), north: r4(lat + dLat), east: r4(lon + dLon) };
+
+// The OpenStreetMap extract: the smallest region in Geofabrik's index whose outline holds the whole of the bounds.
+const inRing = (x, y, ring) => { let c = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, yi] = ring[i], [xj, yj] = ring[j]; if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; };
+const inShape = (x, y, polys) => polys.some((rings) => inRing(x, y, rings[0]) && !rings.slice(1).some((h) => inRing(x, y, h)));
+const ringArea = (ring) => { let a = 0; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) a += (ring[j][0] - ring[i][0]) * (ring[j][1] + ring[i][1]) * Math.cos(((ring[i][1] + ring[j][1]) * Math.PI) / 360); return Math.abs(a / 2); };
+let osm = OSM_UNSET;
+try {
+  const res = await fetch('https://download.geofabrik.de/index-v1.json', { headers: UA }); if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const corners = [[lon, lat], [bounds.west, bounds.south], [bounds.west, bounds.north], [bounds.east, bounds.south], [bounds.east, bounds.north]];
+  const shapes = (await res.json()).features.filter((f) => f.properties?.urls?.pbf && f.geometry).map((f) => ({ p: f.properties, polys: f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates }));
+  const size = (s) => s.polys.reduce((a, rings) => a + ringArea(rings[0]), 0);
+  const whole = shapes.filter((s) => corners.every(([x, y]) => inShape(x, y, s.polys))).sort((a, b) => size(a) - size(b))[0];
+  const local = shapes.filter((s) => inShape(lon, lat, s.polys)).sort((a, b) => size(a) - size(b))[0];
+  // across a border the extract that holds everything can be a whole continent, so the centre's own is used and the other named
+  const pick = local ?? whole;
+  if (pick) {
+    osm = pick.p.urls.pbf; note.push(`map: the OpenStreetMap extract for ${pick.p.name}, from Geofabrik. Check it in bake.json.`);
+    if (whole?.p.id !== pick.p.id) note.push(`the bounds reach past ${pick.p.name}, and what lies outside it will be missing streets and detail. Narrow the bounds, or use ${whole ? `the larger extract for ${whole.p.name}: ${whole.p.urls.pbf}` : 'an extract that holds all of it'}.`);
+  } else note.push('no OpenStreetMap extract at Geofabrik covers the centre: put the address of one that does in bake.json "osm".');
+} catch (e) { note.push(`the OpenStreetMap extract lookup failed (${e.message}): put the address of one that covers the place in bake.json "osm" (download.geofabrik.de lists them by region).`); }
 if (airport && !(airport.lat > bounds.south && airport.lat < bounds.north && airport.lon > bounds.west && airport.lon < bounds.east)) note.push('the airport is outside the bounds: widen them if you want it drawn.');
 const city = {
   v: 1, id, name, title: `Living ${name}`, region: name,
@@ -57,8 +79,7 @@ mkdirSync(dir, { recursive: true });
 // short lists of numbers and names read better on one line
 const tidy = (o) => JSON.stringify(o, null, 2).replace(/\[\n\s+([^[\]{}]*?)\n\s+\]/g, (_, body) => '[' + body.replace(/\n\s+/g, ' ') + ']').replace(/\{\n\s+("(?:lat|x|south)"[^{}[\]]*?)\n\s+\}/g, (_, body) => '{ ' + body.replace(/\n\s+/g, ' ') + ' }');
 writeFileSync(join(dir, 'city.json'), tidy(city) + '\n');
-writeFileSync(join(dir, 'bake.json'), JSON.stringify({ osm: 'https://download.geofabrik.de/REGION-latest.osm.pbf', gtfs: [] }, null, 2) + '\n');
+writeFileSync(join(dir, 'bake.json'), JSON.stringify({ osm, gtfs: [] }, null, 2) + '\n');
 console.log(`cities/${id}/ written: ${bounds.south}..${bounds.north} N, ${bounds.west}..${bounds.east} E, time zone ${tz}`);
 for (const n of note) console.log(' - ' + n);
-console.log(` - bake.json: put the address of an OpenStreetMap extract that covers the place in "osm" (download.geofabrik.de lists them by region).`);
 console.log(`next: CITY=${id} npm run bake, then CITY=${id} npm run dev. The guide is docs/NEW_CITY.md.`);

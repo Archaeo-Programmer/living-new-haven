@@ -7,6 +7,8 @@ The harbor rises with the tide gauge. Dusk falls when the sun sets over the city
 
 By [Philip Anderson](https://pja.fyi). Part of [Living World](https://world.pja.fyi), a globe of places other people have built.
 
+**Build your own city:** [Start a city](docs/NEW_CITY.md). One command makes its folder and another builds its map from worldwide open data.
+
 ![Downtown Boston, the harbor and Logan at golden hour](docs/media/skyline.jpg)
 
 It began as a question: what would a city look like if its open data were not a dashboard but a place? Boston publishes its buildings in
@@ -106,19 +108,24 @@ People are building this for other places. They are on a globe at [Living World]
 [the list](https://github.com/RealMithrandir/living-world#add-a-city), or ask for one. Questions and progress go in
 [Discussions](https://github.com/RealMithrandir/living-boston/discussions).
 
-A city is one folder, `cities/<id>/`, and the engine around it names no place. To start yours:
+A city is one folder, `cities/<id>/`, and the engine around it names no place. To start yours, fork this repository, clone your
+fork, and give the city a name and the coordinates of its centre:
 
 ```sh
-npm run new-city -- seattle "Seattle" 47.6062 -122.3321
-CITY=seattle npm run bake      # buildings, terrain, water and streets from worldwide open data
-CITY=seattle npm run dev
+npm install
+npm run new-city -- lisbon "Lisbon" 38.72 -9.14
+CITY=lisbon npm run bake      # buildings, terrain, water and streets from worldwide open data
+CITY=lisbon npm run dev       # http://localhost:5173
 ```
+
+The bake needs [uv](https://docs.astral.sh/uv/) and a few minutes. All of it runs on Linux and macOS, and on Windows inside WSL.
 
 That gives your streets with live aircraft, ships, weather, satellites, earthquakes and wildlife on the first day, with no code.
 Transit that publishes GTFS-realtime is one entry in a file. The rest is local feeds, one small file each:
 **[docs/NEW_CITY.md](docs/NEW_CITY.md)**. `cities/boston/` is the full example and `cities/seattle/` the small one.
 
-A fork that only adds its own folder pulls engine updates without conflicts. The worldwide bake was adapted from the one in
+A fork that only adds its own folder pulls engine updates without conflicts. Fixes and features every city can use are welcome
+back here as pull requests: [CONTRIBUTING.md](CONTRIBUTING.md). The worldwide bake was adapted from the one in
 [living-kerry](https://github.com/seanhorgan/living-kerry) and [living-dublin](https://github.com/seanhorgan/living-dublin).
 
 Each city keeps its own data terms: carry the OpenStreetMap attribution with the tiles and read the terms of your local feeds. The
@@ -169,7 +176,7 @@ More in [ROADMAP.md](ROADMAP.md).
 
 ## Development
 
-`npm test` · `npm run typecheck` · `npm run probe -- '^mbta' 20` runs adapters against the real feeds · `npm run registry` rewrites the
+[CONTRIBUTING.md](CONTRIBUTING.md) says what to send and how. `npm test` · `npm run typecheck` · `npm run probe -- '^mbta' 20` runs adapters against the real feeds · `npm run registry` rewrites the
 source report from a running server · `tools/dev/` has screenshot, load, soak and film tools (Chromium via `npx playwright install chromium`).
 
 Code is [MIT](LICENSE). Data keeps its own licenses. Not affiliated with or endorsed by the MBTA, the City of Boston or any data provider.
