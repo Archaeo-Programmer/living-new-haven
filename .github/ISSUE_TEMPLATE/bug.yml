@@ -1,0 +1,11 @@
+name: A bug
+description: Something is wrong in the page, the server, the bake or the guides.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: "And what you expected. A picture helps." }
+    validations: { required: true }
+  - type: textarea
+    id: where
+    attributes: { label: Where, description: "The city (boston.pja.fyi, or your own), the command you ran, the browser and the GPU shown in Settings." }

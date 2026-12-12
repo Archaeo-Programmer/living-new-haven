@@ -10,24 +10,32 @@ JSON files and one 25-line feed. It is an example to read, not a finished city.
 
 ## 1. Make the folder
 
-Fork the repository, then:
+You need Node 22.12 or newer, git, and [uv](https://docs.astral.sh/uv/) for the bake. Everything runs on Linux and macOS. On
+Windows, work inside [WSL](https://learn.microsoft.com/windows/wsl/install): the bake and the start script are shell scripts.
+
+[Fork the repository](https://github.com/RealMithrandir/living-boston/fork) on GitHub, so your city has a home of its own, then:
 
 ```sh
+git clone https://github.com/YOUR-NAME/living-boston && cd living-boston
 npm install
-npm run new-city -- seattle "Seattle" 47.6062 -122.3321 17
+npm run new-city -- lisbon "Lisbon" 38.72 -9.14 17
 ```
 
 The arguments are a folder name, the city's name, the latitude and longitude of its centre, and half the width of the area
 in kilometres (14 if left out; up to 60). It writes two files:
 
 - **`city.json`**: the place. Centre, bounds, time zone, the nearest airport with its runway ends, an opening view, and words.
-- **`bake.json`**: what to build the map from.
+- **`bake.json`**: what to build the map from, with the OpenStreetMap extract for your region already looked up.
+
+You can rename your fork (to `living-lisbon`, say) in its settings. GitHub switches Actions off in a new fork: open its Actions
+tab and enable them, and every push is checked the way this repository's are, your city included.
 
 Then check what it guessed:
 
 - **Bounds.** Widen them to take in the harbor, the airport or a neighbouring town. The centre must stay inside.
-- **`bake.json` "osm".** The address of an OpenStreetMap extract that covers the place. [Geofabrik](https://download.geofabrik.de/)
-  lists them by region; take the smallest one that contains your bounds.
+- **`bake.json` "osm".** The address of an OpenStreetMap extract that covers the place. The command picks the smallest one in
+  [Geofabrik](https://download.geofabrik.de/)'s list that holds your centre, and says so if your bounds reach past it, as they can
+  near a border. If you widen the bounds, check the extract still contains them.
 - **`airport.geoidM`.** The geoid height at the airport, in metres. Left at 0, aircraft are drawn a few tens of metres too high or low.
 - **`sea`.** `[south, west, north, east]` of the water you want ships on. Left out, the bounds are used.
 - **`seasons`.** How leaves and grass follow the year. Left out, trees leaf in spring, turn in October and stand bare in winter, on
@@ -39,7 +47,7 @@ Every field is described in [`shared/city.ts`](../shared/city.ts), and the serve
 ## 2. Bake the map
 
 ```sh
-echo "CITY=seattle" >> .env      # or put CITY=seattle in front of each command
+echo "CITY=lisbon" >> .env      # or put CITY=lisbon in front of each command
 npm run bake
 ```
 
@@ -190,8 +198,15 @@ A fix to a worldwide feed, or a new feature in the renderer, reaches your city o
 and both are announced in the release notes: a new version of `city.json` (the `"v"` field, checked at startup), and a change
 to the tile format, which means baking again.
 
-Fixes to the engine are welcome as pull requests. If you find you have to edit an engine file to make your city work, that is
-a gap in the engine: open an issue, so the next city does not have to.
+## Sending changes back
+
+Your city stays in your fork. What every city can use is welcome here as a pull request: a fix to the engine, a feed that works
+anywhere, a setting in `city.json` that saves the next city an edit. [CONTRIBUTING.md](../CONTRIBUTING.md) has the short list of
+what a pull request needs.
+
+If you find you have to edit an engine file to make your city work, that is a gap in the engine. Open an issue, or send the
+change, so the next city does not have to. Keeping such edits in small commits of their own, apart from your city's, makes them
+easy to send and keeps `git pull upstream main` quiet.
 
 ## If you forked before 5 December 2026
 
