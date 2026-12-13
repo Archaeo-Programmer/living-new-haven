@@ -89,7 +89,7 @@ export interface City {
    * under it, and `credit` a [text, address] link to the service that sends the mail.
    */
   newsletter?: { action: string; label: string; tag?: string; note?: string; credit?: [string, string] };
-  /** false takes away the engine's own credit in About: "Built on Living Boston" and "Part of Living World" */
+  /** false takes away the engine's own credit: "Part of Living World" under the title and in About, and "Built on Living Boston" in About */
   credit?: boolean;
 }
 
