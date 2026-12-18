@@ -1,0 +1,76 @@
+{
+  "v": 1,
+  "id": "new-haven",
+  "name": "New Haven",
+  "title": "Living New Haven",
+  "region": "Greater New Haven and Long Island Sound",
+  "description": "A miniature New Haven that runs on the real city's data.",
+  "tz": "America/New_York",
+  "center": { "lat": 41.3083, "lon": -72.9279 },
+  "sea": [40.9, -73.3, 41.35, -72.4],
+  "bounds": { "south": 41.1824, "west": -73.0953, "north": 41.4342, "east": -72.7605 },
+  "air": { "lat": 41.26, "lon": -72.89, "nm": 40 },
+  "airport": {
+    "icao": "KHVN",
+    "iata": "HVN",
+    "name": "Tweed New Haven",
+    "lat": 41.2629,
+    "lon": -72.8877,
+    "groundM": 4,
+    "geoidM": -30,
+    "runways": [
+      ["02", 41.256099700927734, -72.88819885253906, "20", 41.271400451660156, -72.88719940185547]
+    ]
+  },
+  "transit": [
+    { "id": "cttransit", "name": "CTtransit", "vehicles": "https://cttprdtmgtfs.ctttrpcloud.com/TMGTFSRealTimeWebService/Vehicle/VehiclePositions.pb", "gtfs": "https://www.cttransit.com/sites/default/files/gtfs/googlect_transit.zip" }
+  ],
+  "view": {
+    "open": { "x": 0, "z": 600, "dist": 5200, "az": 20, "tilt": 30 },
+    "openPhone": { "x": 0, "z": 600, "dist": 6800, "az": 20, "tilt": 32 }
+  },
+  "places": [
+    ["Downtown", { "x": 0, "z": 0, "dist": 3200, "az": 20, "tilt": 36 }],
+    ["The Green and Yale", { "x": -120, "z": -60, "dist": 1600, "az": 330, "tilt": 36 }],
+    ["Union Station", { "x": 100, "z": 1200, "dist": 1500, "az": 30, "tilt": 34 }],
+    ["Wooster Square", { "x": 870, "z": 390, "dist": 1400, "az": 0, "tilt": 38 }],
+    ["Long Wharf and the harbor", { "x": 1000, "z": 2300, "dist": 5200, "az": 170, "tilt": 26 }],
+    ["Port and Q Bridge", { "x": 2050, "z": 1500, "dist": 3000, "az": 60, "tilt": 32 }],
+    ["Fair Haven", { "x": 2700, "z": -320, "dist": 2600, "az": 60, "tilt": 36 }],
+    ["East Rock", { "x": 1910, "z": -2120, "dist": 3200, "az": 30, "tilt": 32 }],
+    ["West Rock", { "x": -2940, "z": -2520, "dist": 3600, "az": 320, "tilt": 32 }],
+    ["Yale Bowl", { "x": -2710, "z": -530, "dist": 1800, "az": 300, "tilt": 36 }],
+    ["Tweed Airport", { "x": 3440, "z": 4950, "dist": 3600, "az": 10, "tilt": 34 }],
+    ["Lighthouse Point", { "x": 2000, "z": 6600, "dist": 2400, "az": 330, "tilt": 30 }],
+    ["Whole city", { "x": 0, "z": 0, "dist": 30800, "az": 0, "tilt": 50 }],
+    ["Long Island Sound", { "x": 0, "z": 6000, "dist": 60000, "az": 0, "tilt": 55 }]
+  ],
+  "labels": {
+    "water": [
+      ["Long Island Sound", 660, 10920, 200],
+      ["New Haven Harbor", 1330, 4030, 40],
+      ["Morris Cove", 2085, 5700, 12],
+      ["Quinnipiac River", 3260, 150, 10],
+      ["Mill River", 1835, 365, 6],
+      ["West River", -1015, 2810, 8],
+      ["Lake Whitney", 1350, -4700, 12],
+      ["Lake Saltonstall", 7245, 1085, 16],
+      ["Farm River", 5660, 4505, 8],
+      ["Branford Harbor", 8530, 6395, 14],
+      ["Milford Harbor", -10640, 10070, 8]
+    ]
+  },
+  "text": {
+    "searchHint": "Try “Chapel Street”, “East Rock”, “Route 212”, “New Haven Line” or “tide”.",
+    "mapCredit": [
+      ["© OpenStreetMap contributors", "https://www.openstreetmap.org/copyright"],
+      ["Amtrak trains: Amtraker", "https://amtraker.com", "transit-amtrak"]
+    ],
+    "credits": [
+      "Map: © ", ["OpenStreetMap contributors", "https://www.openstreetmap.org/copyright"], " and Overture Maps Foundation. Transit: CTtransit, MTA Metro-North Railroad, CTrail and Amtrak. Amtrak train positions, when shown: ",
+      ["Amtraker", "https://amtraker.com"], ". Aircraft: ", ["adsb.fi", "https://adsb.fi/"], " and ", ["adsb.lol", "https://adsb.lol/"], " (ODbL). Ships: ",
+      ["Open Waters", "https://openwaters.io/"], ". Weather and water: ", ["Open-Meteo", "https://open-meteo.com/"], " (CC BY 4.0) and NOAA. "
+    ],
+    "standing": "An independent experiment. Not affiliated with or endorsed by any data provider. Not for navigation, safety or travel decisions."
+  }
+}

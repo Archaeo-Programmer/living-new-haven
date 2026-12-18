@@ -1,0 +1,9 @@
+{
+  "osm": "https://download.geofabrik.de/north-america/us/connecticut/connecticut-latest.osm.pbf",
+  "gtfs": [
+    "https://www.cttransit.com/sites/default/files/gtfs/googlect_transit.zip",
+    "https://rrgtfsfeeds.s3.amazonaws.com/gtfsmnr.zip",
+    "https://www.ctrides.com/hlgtfs.zip",
+    "https://content.amtrak.com/content/gtfs/GTFS.zip"
+  ]
+}
