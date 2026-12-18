@@ -3,7 +3,7 @@
 bake.json:  "gtfs": ["https://.../gtfs.zip", ...]   (tools/bake/world.sh downloads them to .geo/<city>/misc/gtfs_<n>.zip)
 Rail, metro and tram routes are keyed by route_id, buses by their short name: a vehicle feed that reports the same
 route_id has its trains drawn on these lines."""
-import sys, os, re, json, csv, io, zipfile, gzip, collections, numpy as np, shapely
+import sys, os, re, json, csv, io, zipfile, gzip, pickle, collections, numpy as np, shapely
 from shapely.geometry import box
 from scipy import ndimage
 sys.path.insert(0, __file__.rsplit('/', 1)[0])
@@ -27,6 +27,25 @@ def height(x, n):
 
 LIMIT = box(X0 - 2000, N0 - 2000, X1 + 2000, N1 + 2000)
 rail, bus = {}, {}
+
+# Bridge decks at the heights bake.py gave them. A route line rides the decks it runs along, so a train or a bus
+# crosses a bridge on top of it and not on the land underneath.
+DECKS = {'r': [], 't': []}
+if os.path.exists(GEO + '/ras/decks.pkl'):
+    for _tag, _p, _z in pickle.load(open(GEO + '/ras/decks.pkl', 'rb')):
+        if len(_p) > 1: DECKS[_tag].append((shapely.LineString(_p), np.asarray(_p, float), np.asarray(_z, float)))
+DTREE = {t: shapely.STRtree([d[0] for d in v]) if v else None for t, v in DECKS.items()}
+def on_decks(g, tag, lift, reach=10.0):
+    """(distances along g, heights there) at the points where g runs along a deck of this kind, in order"""
+    out = []
+    if DTREE[tag] is not None:
+        for j in DTREE[tag].query(g, predicate='dwithin', distance=reach):
+            d, p, z = DECKS[tag][j]; pts = shapely.points(p); sd = shapely.line_locate_point(g, pts); ok = shapely.distance(pts, g) < reach
+            # only where the two run the same way: a line that merely crosses a deck stays on its own level
+            a = shapely.get_coordinates(shapely.line_interpolate_point(g, np.clip(sd + 4, 0, g.length))) - shapely.get_coordinates(shapely.line_interpolate_point(g, np.clip(sd - 4, 0, g.length)))
+            b = np.gradient(p, axis=0); ok &= np.abs((a * b).sum(1)) > 0.8 * (np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1) + 1e-9)
+            out += [(float(si), float(zi) + lift) for si, zi in zip(sd[ok], z[ok])]
+    out.sort(); return np.array([o[0] for o in out]), np.array([o[1] for o in out])
 
 def clip_ls(g):
     r = shapely.intersection(g, LIMIT)
@@ -99,12 +118,29 @@ def load_gtfs(zip_path):
                     m = max(2, int(g.length / 40) + 1)
                     p = shapely.get_coordinates(shapely.line_interpolate_point(g, np.linspace(0, g.length, m)))
                     yy = ndimage.gaussian_filter1d(height(p[:, 0], p[:, 1]) + 0.4, 1.5, mode='nearest')
+                    ds, dz = on_decks(g, 't', 0.4, 12.0)
+                    if len(ds):
+                        sd = np.linspace(0, g.length, m); keep = np.array([np.min(np.abs(ds - v)) > 6 for v in sd])
+                        S_ = np.concatenate([sd[keep], ds]); Y = np.concatenate([yy[keep], np.maximum(dz, np.interp(ds, sd, yy))]); o = np.argsort(S_); S_, Y = S_[o], Y[o]
+                        u = np.concatenate([[True], np.diff(S_) > 1.0]); S_, Y = S_[u], Y[u]; lo = np.interp(S_, sd, yy); dd = np.diff(S_) * 0.06
+                        # a train climbs gently: where the line meets a deck part-way along, it rises to it and does not jump
+                        for i in range(1, len(Y)): Y[i] = min(Y[i], Y[i - 1] + dd[i - 1])
+                        for i in range(len(Y) - 2, -1, -1): Y[i] = min(Y[i], Y[i + 1] + dd[i])
+                        yy = np.maximum(Y, lo); p = shapely.get_coordinates(shapely.line_interpolate_point(g, S_))
                     col = '#' + r['route_color'] if re.fullmatch(r'[0-9A-Fa-f]{6}', r.get('route_color') or '') else DEFAULT[mode]
                     R = rail.setdefault(rid, dict(color=col, name=r.get('route_long_name') or r.get('route_short_name') or rid, type=mode, lines=[]))
                     R['lines'].append([round(float(val), 1) for row in zip(p[:, 0], -p[:, 1], yy, np.zeros(len(p), int)) for val in row])
                 else:
                     coords = shapely.get_coordinates(g)
-                    L_ = []
+                    L_ = []; ds, dz = on_decks(g, 'r', 0.3)
+                    if len(ds):
+                        sv = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(coords, axis=0).T))]); i = np.searchsorted(ds, sv)
+                        # a corner of the line between two deck points close on either side is on the deck too
+                        mid = (i > 0) & (i < len(ds)) & (sv - ds[np.clip(i - 1, 0, len(ds) - 1)] < 16) & (ds[np.clip(i, 0, len(ds) - 1)] - sv < 16)
+                        S_ = np.concatenate([sv, ds]); Y = np.concatenate([np.where(mid, np.interp(sv, ds, dz), -1), dz]); o = np.argsort(S_, kind='stable'); S_, Y = S_[o], Y[o]
+                        u = np.concatenate([[True], np.diff(S_) > 1.0]); S_, Y = S_[u], Y[u]; coords = shapely.get_coordinates(shapely.line_interpolate_point(g, S_))
+                        for (cx, cy), y in zip(coords, Y): L_ += [int(round(cx)), int(round(-cy)), round(float(y), 1) if y >= 0 else -1]
+                        coords = []
                     for cx, cy in coords:
                         L_ += [int(round(cx)), int(round(-cy)), -1]
                     bus.setdefault(rname, []).append([d] + L_)

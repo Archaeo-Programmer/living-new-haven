@@ -11,10 +11,11 @@ areas.geojson beside it (see docs/NEW_CITY.md).
     b/{x}_{y}.bin  m/  l/         buildings: full, mid, far (4 km)
     t/{x}_{y}.bin                 trees + street lights
 """
-import sys, os, json, struct, pickle, gzip, math, time, collections, traceback, re
+import sys, os, json, struct, pickle, gzip, math, time, collections, traceback, re, heapq, warnings
 import numpy as np, shapely, mapbox_earcut as earcut
 from shapely.geometry import box, Polygon
 from shapely import STRtree
+from scipy.spatial import cKDTree
 import shapely.ops
 from scipy import ndimage
 from rasterio.features import rasterize
@@ -48,6 +49,79 @@ log('water', len(ocean), len(inland), 'piers', len(piers))
 
 # height grid: smooth DTM from Terrarium, water filled from nearest shore
 dtm = np.load(GEO + '/ras/dtm10f.npy'); H10, W10 = dtm.shape; N_END = (TY1 + 1) * TILE
+# LiDAR, where a city's own recipe has fetched it. ras/hag2.npy is height above the ground of ras/dtm10.npy:
+# decimetres on a 2 m grid over the whole frame, row 0 at the north edge, 65535 where unknown.
+DTM10 = dtm.copy()
+HAG = np.load(GEO + '/ras/hag2.npy', mmap_mode='r') if os.path.exists(GEO + '/ras/hag2.npy') else None
+def top(x, n):
+    """The highest surface the LiDAR saw at each point, as a height. NaN where unknown."""
+    x, n = np.atleast_1d(np.asarray(x, float)), np.atleast_1d(np.asarray(n, float))
+    c = np.clip(((x - GX0) / 2).astype(int), 0, HAG.shape[1] - 1); r = np.clip(((N_END - n) / 2).astype(int), 0, HAG.shape[0] - 1); v = HAG[r, c].astype('f4')
+    return np.where(v > 60000, np.nan, v / 10) + ndimage.map_coordinates(DTM10, [(N_END - n) / 10 - .5, (x - GX0) / 10 - .5], order=1, mode='nearest')
+def top_along(p, w):
+    """That surface along a line of points, as the middle of five readings across a strip w wide, and how rough the strip is."""
+    m = len(p); dv = np.gradient(p, axis=0) if m > 2 else np.broadcast_to(p[-1] - p[0], p.shape)
+    o = np.column_stack([-dv[:, 1], dv[:, 0]]) / (np.linalg.norm(dv, axis=1, keepdims=True) + 1e-9); q = min(3.0, 0.35 * max(w, 1.5))
+    S_ = np.stack([top(p[:, 0] + o[:, 0] * q * f, p[:, 1] + o[:, 1] * q * f) for f in (-1, -.5, 0, .5, 1)])
+    with np.errstate(all='ignore'), warnings.catch_warnings():
+        warnings.simplefilter('ignore'); return np.nanmedian(S_, axis=0), float(np.nanmedian(np.nanmax(S_[1:4], axis=0) - np.nanmin(S_[1:4], axis=0)))
+def roof(g):
+    """A building's height as the 2023 survey measured it: the level four fifths of its footprint lies under, so a mast or a
+    tree leaning over one corner does not set it. None where there is no survey, nothing stood there when it was flown, or
+    a small building cannot be told from the trees around it."""
+    if HAG is None: return None
+    x0, n0, x1, n1 = g.bounds; c0, c1 = max(0, int((x0 - 8 - GX0) // 2)), min(HAG.shape[1], int((x1 + 8 - GX0) // 2) + 1); r0, r1 = max(0, int((N_END - n1 - 8) // 2)), min(HAG.shape[0], int((N_END - n0 + 8) // 2) + 1)
+    if c1 <= c0 or r1 <= r0: return None
+    xx, nn = np.meshgrid(GX0 + (np.arange(c0, c1) + .5) * 2, N_END - (np.arange(r0, r1) + .5) * 2); a = np.asarray(HAG[r0:r1, c0:c1]); v = a[shapely.contains_xy(g, xx, nn)]; v = v[v < 60000]
+    if len(v) < 3: return None
+    p20, p35, h = (float(t) / 10 for t in np.percentile(v, [20, 35, 80]))
+    if g.area < 400:  # a house: trees over part of the roof show as a wide spread, and then the lower part is the roof
+        if h - p20 > 5: h = p35
+        if h > 11:  # tall for its size: believed only where it stands clear of what is around it
+            rv = a[shapely.contains_xy(g.buffer(7), xx, nn) & ~shapely.contains_xy(g.buffer(2), xx, nn)]; rv = rv[rv < 60000]
+            if len(rv) and float(np.median(rv)) / 10 > 0.75 * h: return None
+    return round(h, 1) if h > 2.5 else None
+APP = {'tree': None, 'over': set()}  # where measured bridges that stand clear of the land meet it; the bridges carve() found passing over a way
+def true_along(x, n, t):
+    """The surveyed ground under a way: the highest of the point itself and 12 m either way along it, so that the end of a
+    bridge, which the 10 m ground blurs into the gap it spans, reads as the bank it stands on."""
+    x, n = np.atleast_1d(np.asarray(x, float)), np.atleast_1d(np.asarray(n, float)); t = np.broadcast_to(np.asarray(t, float).reshape(-1, 2), (len(x), 2)); t = t / (np.linalg.norm(t, axis=1, keepdims=True) + 1e-9)
+    return np.max([ndimage.map_coordinates(DTM10, [(N_END - (n + t[:, 1] * f)) / 10 - .5, ((x + t[:, 0] * f) - GX0) / 10 - .5], order=1, mode='nearest') for f in (-12.0, 0.0, 12.0)], axis=0)
+def tangents(p):
+    return np.gradient(p, axis=0) if len(p) > 2 else np.broadcast_to(p[-1] - p[0], p.shape)
+def lift_at(x, n, t):
+    """How far a road stands above the drawn land near a measured bridge. The drawn land is too coarse to hold an embankment
+    with a street cut through it, so near a bridge a road keeps the height the survey gives its own ground. 0 elsewhere."""
+    x, n = np.atleast_1d(np.asarray(x, float)), np.atleast_1d(np.asarray(n, float))
+    if APP['tree'] is None: return np.zeros(len(x))
+    d = APP['tree'].query(np.column_stack([x, n]))[0]; g = ndimage.map_coordinates(DTM10, [(N_END - n) / 10 - .5, (x - GX0) / 10 - .5], order=1, mode='nearest')
+    g = g + (true_along(x, n, t) - g) * np.clip((30 - d) / 15, 0, 1)  # right at a bridge end, the bank and not the gap beside it
+    return np.clip(g - height(x, n) - 0.8, 0, 12) * np.clip((150 - d) / 80, 0, 1)
+def level_decks(out, items):
+    """Road decks that overlap side by side (carriageways, a ramp leaving) are one structure and stand at one height."""
+    ks = [k for k in out if items[k][1] <= 5 and k[0] == 'r']
+    if len(ks) < 2: return
+    P = np.vstack([out[k][1] for k in ks]); Z = np.concatenate([out[k][2] for k in ks]); own = np.concatenate([np.full(len(out[k][1]), i) for i, k in enumerate(ks)]); W = np.concatenate([np.full(len(out[k][1]), items[k][2]) for k in ks])
+    T = np.vstack([np.gradient(out[k][1], axis=0) if len(out[k][1]) > 2 else np.broadcast_to(out[k][1][-1] - out[k][1][0], out[k][1].shape) for k in ks]); T = T / (np.linalg.norm(T, axis=1, keepdims=True) + 1e-9)
+    pr = cKDTree(P).query_pairs(16.0, output_type='ndarray')
+    if not len(pr): return
+    i, j = pr[:, 0], pr[:, 1]; ok = (own[i] != own[j]) & (np.abs((T[i] * T[j]).sum(1)) > 0.9) & (np.linalg.norm(P[i] - P[j], axis=1) < (W[i] + W[j]) / 2 + 1.0) & (np.abs(Z[i] - Z[j]) < 2.5); i, j = i[ok], j[ok]
+    if not len(i): return
+    for _ in range(6):
+        acc = Z.copy(); cnt = np.ones(len(Z)); np.add.at(acc, i, Z[j]); np.add.at(acc, j, Z[i]); np.add.at(cnt, i, 1); np.add.at(cnt, j, 1); Z = acc / cnt
+    o = 0
+    for k in ks: m = len(out[k][1]); out[k][2] = np.maximum(Z[o:o + m], height(out[k][1][:, 0], out[k][1][:, 1]) + 0.1); o += m
+def hidden(ps, w, total):
+    """True where a path's deck cannot be seen from above: trees stand as high on both sides of it as over it, or it reads far higher than so short a span could be."""
+    c, sides = [], [[], []]
+    for p in ps:
+        dv = np.gradient(p, axis=0) if len(p) > 2 else np.broadcast_to(p[-1] - p[0], p.shape)
+        o = np.column_stack([-dv[:, 1], dv[:, 0]]) / (np.linalg.norm(dv, axis=1, keepdims=True) + 1e-9); q = w / 2 + 6.0
+        g = ndimage.map_coordinates(DTM10, [(N_END - p[:, 1]) / 10 - .5, (p[:, 0] - GX0) / 10 - .5], order=1, mode='nearest'); c.append(top_along(p, w)[0] - g)
+        for f, sd in ((-1, sides[0]), (1, sides[1])): sd.append(top(p[:, 0] + o[:, 0] * q * f, p[:, 1] + o[:, 1] * q * f) - g)
+    with np.errstate(all='ignore'), warnings.catch_warnings():
+        warnings.simplefilter('ignore'); c = float(np.nanmedian(np.concatenate(c))); lo = min(float(np.nanmedian(np.concatenate(sd))) for sd in sides)
+    return c > 4.0 and (lo > c - 3.0 or (c > 12.0 and total < 80.0))
 T10 = Affine(10, 0, GX0, 0, -10, N_END)
 wet_geoms = [g for g in ocean + [g for g, _ in inland] if not g.is_empty]
 wet = rasterize([(g, 1) for g in wet_geoms], out_shape=dtm.shape, transform=T10, dtype='u1', all_touched=True).astype(bool) if wet_geoms else np.zeros(dtm.shape, bool)
@@ -155,6 +229,9 @@ def level_overpasses(rows):
                 pts += [tuple(v) for v in shapely.get_coordinates(x)[:, :2]]
         zs = np.concatenate(zs)
         if not pts or float(np.abs(zs).max()) > 1.5: continue  # over a cutting or a dip: a real span, keep the deck
+        if HAG is not None:  # measured: keep the deck where it stands clear of the land
+            up = np.concatenate([top_along(q, 6.0)[0] - np.ravel(height(q[:, 0], q[:, 1])) for q in (shapely.get_coordinates(shapely.line_interpolate_point(rows[i][0], np.linspace(0, rows[i][0].length, max(2, int(rows[i][0].length / 4) + 1)))) for i in ks)])
+            if np.isfinite(up).any() and float(np.nanmedian(up)) > 2.0: continue
         CROSSINGS.extend(pts)
         for i in ks: rows[i] = rows[i][:3] + (False,) + rows[i][4:5] + ('0',) + rows[i][6:]
     return rows
@@ -233,6 +310,23 @@ for k, (s, keys) in RS.items():
             if a <= out[-1][1] + 4: out[-1][1] = max(out[-1][1], b)
             else: out.append([a, b])
         PLAIN[k] = out
+# The traffic drawn on a road is placed by distance along it. Where one road carries on as the next piece (a bridge, a
+# change of lanes or name), the next piece counts on from where this one stopped, so cars do not change at the join.
+ALONG = {}
+def _chain():
+    nxt, has_prev = {}, set()
+    for k, (s, keys) in RS.items():
+        best = None
+        for j, e in NODE[keys[-1]]:
+            if j == k or e != 1 or j in has_prev: continue
+            d = float(np.dot(end_dir(k, False), end_dir(j, True))); same = (ROADS[j][1] == ROADS[k][1]) + (ROADS[j][7] == ROADS[k][7]) + (bool(ROADS[j][9]) == bool(ROADS[k][9]))
+            if d > 0.8 and (best is None or (same, d) > best[0]): best = ((same, d), j)
+        if best: nxt[k] = best[1]; has_prev.add(best[1])
+    for k in RS:
+        if k in has_prev: continue
+        a, seen = 0.0, set()
+        while k is not None and k not in seen: ALONG[k] = a % 4000.0; seen.add(k); a += float(RS[k][0][-1]); k = nxt.get(k)
+_chain()
 def taper_len(k): return min(24.0, float(RS[k][0][-1]) * 0.45)
 def width_along(k, s):
     """Width of road k at each distance s along it: one number, or an array where it narrows to meet the next piece."""
@@ -283,10 +377,11 @@ log('junctions', len(PLAIN), 'tapers', len(TAPER), 'level overpasses', len(CROSS
 # land at the other, with a gentle arch, instead of following the ground beneath it: over a rail yard or a cut the ground
 # dips and bumps, and a deck that copied it came out wavy. Bridge pieces that meet end to end are one bridge, so a joint
 # between them takes its height from the abutments and not from the ground under the middle of the span.
+GRADE = 0.07  # the steepest a deck is believed to climb
 def profiles(items):
-    """items: {key: (line, class)} -> {key: [distance along, points, deck height]}"""
+    """items: {key: (line, class, width, layer)} -> {key: [distance along, points, deck height]}"""
     geo, at = {}, collections.defaultdict(list)
-    for key, (g, cl) in items.items():
+    for key, (g, cl, w, ly) in items.items():
         ll = g.length; m = max(2, int(math.ceil(ll / 8)) + 1); sd = np.linspace(0, ll, m)
         p = shapely.get_coordinates(shapely.line_interpolate_point(g, sd)); ends = (tuple(np.round(p[0], 1)), tuple(np.round(p[-1], 1)))
         geo[key] = (sd, p, height(p[:, 0], p[:, 1]), ends, ll, cl)
@@ -299,13 +394,26 @@ def profiles(items):
         for k in keys[1:]: comp[root(k)] = root(keys[0])
     groups = collections.defaultdict(list)
     for key in geo: groups[root(key)].append(key)
-    out = {}
+    lid = lidar_decks(items, geo) if HAG is not None else {}
+    out = {}; plan = []
     for keys in groups.values():
         nodes = {e for k in keys for e in geo[k][3]}; abut = [e for e in nodes if len(at[e]) == 1]
+        # a path under trees reads as the treetops, so it keeps the estimate below
+        seen = lid and all(k in lid for k in keys) and not (min(geo[k][5] for k in keys) > 5 and hidden([geo[k][1] for k in keys], max(items[k][2] for k in keys), sum(geo[k][4] for k in keys)))
+        plan.append((keys, nodes, abut, bool(seen)))
+    # Measured structures are worked out twice. The first pass, with nothing lifted, shows which of them stand clear of the
+    # land; the roads that lead to those keep their surveyed height (lift_at), and the second pass ties the decks to them.
+    for keys, nodes, abut, seen in plan:
+        if seen: measured_group(keys, geo, at, abut, lid, out)
+    ends = [e for keys, nodes, abut, seen in plan if seen and min(geo[k][5] for k in keys) <= 5 and (max(float(np.max(out[k][2] - geo[k][2])) for k in keys) > 2.5 or any(k in APP['over'] for k in keys)) for e in abut]
+    if ends: APP['tree'] = cKDTree(np.array(ends))
+    for keys, nodes, abut, seen in plan:
+        if seen: measured_group(keys, geo, at, abut, lid, out); continue
         lift = min(3.8 if min(geo[k][5] for k in keys) <= 2 else 2.2, max(0.8, sum(geo[k][4] for k in keys) * 0.04))
-        hn = {}
+        hn = {}; tn = {}
+        for k in keys: tn[geo[k][3][0]] = geo[k][1][1] - geo[k][1][0]; tn[geo[k][3][1]] = geo[k][1][-1] - geo[k][1][-2]
         for e in nodes:
-            ground = float(height(e[0], e[1]))
+            ground = float(height(e[0], e[1])) + (float(lift_at(e[0], e[1], tn[e])[0]) if e in abut and min(geo[k][5] for k in keys) <= 5 else 0.0)  # the road it meets there
             if e in abut or len(abut) < 2: hn[e] = ground; continue
             d = sorted((max(math.hypot(e[0] - q[0], e[1] - q[1]), 1.0), float(height(q[0], q[1]))) for q in abut)
             base = sum(h / dd for dd, h in d) / sum(1 / dd for dd, _ in d)
@@ -317,9 +425,128 @@ def profiles(items):
             # the deck leaves the land gently at an abutment, so there is no step where the road becomes a bridge
             near = np.minimum(sd if e0 in abut else np.inf, (ll - sd) if e1 in abut else np.inf)
             out[k] = [sd, p, np.maximum(z + 0.1 + 0.5 * np.clip(near / 15.0, 0, 1), deck)]
+    if HAG is None: return out
+    level_decks(out, items)
+    # Last, every road deck ends at exactly the height of the road it meets on the land, whatever was done to it above
+    # (an estimate, a measurement eased over a span shorter than the easing, a levelling against its neighbour).
+    for k, (sd, p, z) in out.items():
+        e0, e1 = geo[k][3]; ll = max(float(geo[k][4]), 1e-6)
+        if geo[k][5] > 5 or len(p) < 2: continue
+        for e, i, t, near in ((e0, 0, p[1] - p[0], sd), (e1, -1, p[-1] - p[-2], ll - sd)):
+            if len(at[e]) != 1: continue
+            da = float(height(e[0], e[1])) + float(lift_at(e[0], e[1], t)[0]) + 0.1 - float(z[i])
+            if abs(da) > 0.03: z += da * np.clip(1 - near / min(ll, max(20.0, abs(da) / 0.04)), 0, 1)
     return out
-PROF = profiles({**{('r', i): (r[0], r[1]) for i, r in enumerate(ROADS) if r[4]}, **{('t', i): (r[0], 2) for i, r in enumerate(RAILS) if r[2]}})
-log('bridges', sum(1 for k in PROF if k[0] == 'r'), sum(1 for k in PROF if k[0] == 't'))
+
+def lidar_decks(items, geo):
+    """{key: (measured deck height at each point, roughness)}. A deck that passes under a higher one does not read that one's height."""
+    keys = list(geo); tree = STRtree([items[k][0] for k in keys]); lay = [items[k][3] for k in keys]; under = collections.defaultdict(list)
+    for i, j in tree.query([items[k][0] for k in keys], predicate='dwithin', distance=20.0).T:
+        if lay[j] > lay[i]: under[int(i)].append(int(j))
+    lid = {}
+    for i, k in enumerate(keys):
+        sd, p, z, ends, ll, cl = geo[k]; h, rough = top_along(p, items[k][2])
+        for j in under[i]: h[shapely.distance(shapely.points(p), items[keys[j]][0]) < items[keys[j]][2] / 2 + 2.5] = np.nan
+        ok = np.isfinite(h)
+        if not ok.any(): continue
+        h[~ok] = np.interp(sd[~ok], sd[ok], h[ok])
+        h = ndimage.median_filter(h, size=9, mode='nearest') if len(h) > 4 else np.full(len(h), float(np.median(h)))
+        lid[k] = (h, rough)
+    return lid
+
+def measured_group(keys, geo, at, abut, lid, out):
+    """Decks of one connected structure at their measured heights, meeting the drawn land where they leave it."""
+    adj = collections.defaultdict(list)
+    for k in keys:
+        e0, e1 = geo[k][3]; adj[e0].append((e1, geo[k][4])); adj[e1].append((e0, geo[k][4]))
+    def spread(start):  # {node: cost}, cheapest first, from {node: starting cost}
+        best, heap = dict(start), [(c, e) for e, c in start.items()]; heapq.heapify(heap)
+        while heap:
+            c, e = heapq.heappop(heap)
+            if c > best.get(e, np.inf): continue
+            for f, ll in adj[e]:
+                if c + ll < best.get(f, np.inf): best[f] = c + ll; heapq.heappush(heap, (c + ll, f))
+        return best
+    road = min(geo[k][5] for k in keys) <= 5; rough = float(np.median([lid[k][1] for k in keys]))
+    # Everything that fools the reading reads high: tree crowns, trusses, gantries, lorries. So the deck is taken as the
+    # highest surface under the readings that nowhere climbs faster than GRADE. Roads always, and paths whose reading is
+    # ragged, also start within a metre of the true land at each end; a smooth path deck (a footbridge reached by
+    # stairs) is believed as it reads.
+    raw, v, tan = {}, {}, {}  # tan: the direction of the structure at each node
+    for k in keys:
+        sd, p, z, (e0, e1), ll, cl = geo[k]; h = np.clip(lid[k][0], z - 2.0, z + 70.0); d = np.diff(sd) * GRADE
+        for i in range(1, len(h)): h[i] = min(h[i], h[i - 1] + d[i - 1])
+        for i in range(len(h) - 2, -1, -1): h[i] = min(h[i], h[i + 1] + d[i])
+        raw[k] = h; v[e0] = min(v.get(e0, np.inf), float(h[0])); v[e1] = min(v.get(e1, np.inf), float(h[-1])); tan[e0] = p[1] - p[0]; tan[e1] = p[-1] - p[-2]
+    if abut and (road or rough > 1.0):
+        for e in abut: v[e] = min(v[e], max(float(true_along(e[0], e[1], tan[e])[0]), float(height(e[0], e[1]))) + 1.0)
+    v = {e: c * GRADE for e, c in spread({e: c / GRADE for e, c in v.items()}).items()}
+    # where a deck leaves the land it meets the drawn land; a path deck left well up in the air (stairs, a building) stays there
+    base = {e: float(height(e[0], e[1])) + (float(lift_at(e[0], e[1], tan[e])[0]) if road else 0.0) for e in abut}  # the road it meets there
+    tied = {e for e in abut if road or v[e] - base[e] < 2.5}
+    fix = []  # (distances over the structure from a tied end, how far the deck is from the drawn land there, the run it eases out over)
+    for e in tied:
+        da = base[e] + 0.1 - v[e]
+        if abs(da) > 0.05: fix.append((spread({e: 0.0}), da, max(20.0, abs(da) / 0.04)))
+    for k in keys:
+        sd, p, z, (e0, e1), ll, cl = geo[k]; h = np.minimum(raw[k], np.minimum(v[e0] + GRADE * sd, v[e1] + GRADE * (ll - sd)))
+        for dist, da, run in fix: h = h + da * np.clip(1 - np.minimum(dist[e0] + sd, dist[e1] + ll - sd) / run, 0, 1)
+        if len(h) > 5: h0, h1 = h[0], h[-1]; h = ndimage.gaussian_filter1d(h, 1.6, mode='nearest'); h[0], h[-1] = h0, h1
+        near = np.minimum(sd if e0 in tied else np.inf, (ll - sd) if e1 in tied else np.inf)
+        out[k] = [sd, p, np.maximum(z + 0.1 + 0.5 * np.clip(near / 15.0, 0, 1), h)]
+
+def carve():
+    """Where a measured bridge crosses a road or railway that the drawn land carries too high to pass under it, the land is cut
+    down to the true ground along that way, wide enough for the grid to hold it. The roads that lead to the bridge keep their
+    height by lift_at(). Returns how many crossings were cut."""
+    if HAG is None: return 0
+    und = [(r[0], float(r[3])) for r in ROADS if not r[4] and r[1] <= 5 and r[0].geom_type == 'LineString' and r[0].length > 1] + [(r[0], 4.0) for r in RAILS if not r[2] and not r[3] and r[0].geom_type == 'LineString' and r[0].length > 1]
+    over = [(r[0], float(r[3]), ('r', i)) for i, r in enumerate(ROADS) if r[4] and r[1] <= 5 and r[0].geom_type == 'LineString' and r[0].length > 1] + [(r[0], 3.6, ('t', i)) for i, r in enumerate(RAILS) if r[2] and r[0].geom_type == 'LineString' and r[0].length > 1]
+    if not und or not over: return 0
+    ut = STRtree([u[0] for u in und]); cuts = []; gxv = GX0 + np.arange(GW) * CELL; gnv = GN0 + np.arange(GH) * CELL
+    def true(q): return ndimage.map_coordinates(DTM10, [(N_END - q[:, 1]) / 10 - .5, (q[:, 0] - GX0) / 10 - .5], order=1, mode='nearest')
+    for g, w, key in over:
+        for j in ut.query(g, predicate='crosses'):
+            for x in shapely.get_coordinates(shapely.intersection(g, und[j][0]))[:, :2]:
+                pt = shapely.points(x); s = float(shapely.line_locate_point(g, pt)); q = shapely.get_coordinates(shapely.line_interpolate_point(g, np.clip(s + np.array([-6., -3, 0, 3, 6]), 0, g.length)))
+                with np.errstate(all='ignore'), warnings.catch_warnings(): warnings.simplefilter('ignore'); t = float(np.nanmedian(top(q[:, 0], q[:, 1])))
+                if not np.isfinite(t): continue
+                su = float(shapely.line_locate_point(und[j][0], pt)); u = max(1.15, float(true(shapely.get_coordinates(shapely.line_interpolate_point(und[j][0], np.clip(su + np.array([-8., 0, 8]), 0, und[j][0].length)))).min())); zl = float(height(x[0], x[1]))
+                if t - u >= 3.5: APP['over'].add(key)
+                if t - u >= 3.5 and t - zl < 4.2 and zl - u >= 0.6: cuts.append((und[j][0], su, x, w, u, und[j][1]))
+    for line, su, x, w, u, uw in cuts:
+        i0, i1 = np.searchsorted(gxv, [x[0] - 120, x[0] + 120]); j0, j1 = np.searchsorted(gnv, [x[1] - 120, x[1] + 120])
+        if i1 <= i0 or j1 <= j0: continue
+        xx, nn = np.meshgrid(gxv[i0:i1], gnv[j0:j1]); pts = shapely.points(xx.ravel(), nn.ravel()); dp = shapely.distance(line, pts); da = np.abs(shapely.line_locate_point(line, pts) - su)
+        tgt = (u + 0.3 * np.maximum(0, dp - 20) + 0.08 * np.maximum(0, da - (w / 2 + 22))).reshape(xx.shape)
+        # beside the way itself the cut gives way to the surveyed ground, so the bank a bridge stands on, and the street
+        # along its top, are not dug out with it (a rail yard is many ways side by side, each of which would widen the hole)
+        P = np.column_stack([xx.ravel(), nn.ravel()]); own = np.min([true(P + o) for o in ((0, 0), (8, 0), (-8, 0), (0, 8), (0, -8))], axis=0).reshape(xx.shape) - 0.3
+        dpr = dp.reshape(xx.shape); near = uw / 2 + 6; tgt = np.maximum(tgt, u + (own - u) * np.clip((dpr - near) / max(20 - near, 1.0), 0, 1))
+        HG[j0:j1, i0:i1] = np.minimum(HG[j0:j1, i0:i1], np.round(np.maximum(tgt, 1.15) * Q) / Q)
+    return len(cuts)
+def bank():
+    """The drawn land is a 31 m grid, so where a bridge leaves a bank for a cut or a yard the slope between two grid points
+    runs back under the street along the top of the bank and the bridge end hangs over a hollow. Grid points beside a road
+    bridge's end take the highest surveyed ground within 20 m, which moves that slope out into the gap; carve() then
+    reopens whatever passes under. Returns how many grid points were raised."""
+    if HAG is None: return 0
+    cnt = collections.Counter()
+    for r in ROADS:
+        if r[4] and r[1] <= 5 and r[0].geom_type == 'LineString' and r[0].length > 1:
+            c = shapely.get_coordinates(r[0])[:, :2]; cnt[tuple(np.round(c[0], 1))] += 1; cnt[tuple(np.round(c[-1], 1))] += 1
+    ab = np.array([e for e, n in cnt.items() if n == 1])
+    if not len(ab): return 0
+    gxv = GX0 + np.arange(GW) * CELL; gnv = GN0 + np.arange(GH) * CELL; xx, nn = np.meshgrid(gxv, gnv)
+    m = cKDTree(ab).query(np.column_stack([xx.ravel(), nn.ravel()]), distance_upper_bound=40.0)[0].reshape(xx.shape) < 40.0
+    P = np.column_stack([xx[m], nn[m]]); offs = [(0, 0)] + [(d * math.cos(a), d * math.sin(a)) for d in (10.0, 20.0) for a in np.arange(8) * math.pi / 4]
+    hi = np.max([ndimage.map_coordinates(DTM10, [(N_END - (P[:, 1] + o[1])) / 10 - .5, ((P[:, 0] + o[0]) - GX0) / 10 - .5], order=1, mode='nearest') for o in offs], axis=0)
+    new = np.maximum(HG[m], np.round(hi * Q) / Q); n = int((new > HG[m] + 0.2).sum()); HG[m] = new
+    return n
+log('land raised at bridge ends:', bank(), 'grid points')
+log('land cut under bridges at', carve(), 'crossings')
+PROF = profiles({**{('r', i): (r[0], r[1], float(r[3]), r[5] if r[5] > 0 else 1) for i, r in enumerate(ROADS) if r[4]}, **{('t', i): (r[0], 2, 3.6, 1) for i, r in enumerate(RAILS) if r[2]}})
+log('bridges', sum(1 for k in PROF if k[0] == 'r'), sum(1 for k in PROF if k[0] == 't'), 'heights measured' if HAG is not None else 'heights estimated')
 
 # ------------------------------------------------------------------ mesh helpers
 class Mesh:
@@ -382,16 +609,24 @@ def densify(c, step):
     for k in range(len(d)):
         for j in range(1, n[k] + 1): out.append(c[k] + (c[k + 1] - c[k]) * (j / n[k]))
     return np.asarray(out)
-def ribbon(mesh, c, w, mat, z, info=0, cap=True, along0=0.0, skirt=0.0, skmat=None, lay=False):
+def ribbon(mesh, c, w, mat, z, info=0, cap=True, along0=0.0, skirt=0.0, skmat=None, lay=False, lift=None, hug=None, level=None):
     """w is one width or a width for each point; cap is True, False or (at the start, at the end).
     info: lanes in the low four bits, 16 one way, 32 a ramp, 64 no lane markings (the strip lies under a junction).
     lay: the strip lies on the land, so each edge takes the land's own height there; a strip that is level across
-    its width sinks into any ground that slopes across it and the land then shows through its uphill edge."""
+    its width sinks into any ground that slopes across it and the land then shows through its uphill edge.
+    lift: with lay, how far above the land the strip stands at each point (a road on a bank the drawn land does not show);
+    walls then run from its edges down to the land. level: with lift, the height the raised strip is given, the same
+    across its width (see level_of), so that a road and the pavement under it are two parallel sheets and neither cuts
+    through the other; where the lift fades out the strip eases back to lying on the land. hug: for a deck, 0 to 1 at each point, how far it takes the land's
+    slope across it, so that a deck low over the land meets the road laid on that land without a step."""
     if len(c) < 2: return
     w = np.array(np.broadcast_to(np.asarray(w, float), (len(c),))); z = np.asarray(z, float)
     d = np.diff(c, axis=0); ln = np.hypot(d[:, 0], d[:, 1]); ok = ln > 0.02
     if not ok.all():
         keep = np.concatenate([[True], ok]); c, z, w = c[keep], z[keep], w[keep]
+        if lift is not None: lift = np.asarray(lift, float)[keep]
+        if level is not None: level = np.asarray(level, float)[keep]
+        if hug is not None: hug = np.asarray(hug, float)[keep]
         if len(c) < 2: return
         d = np.diff(c, axis=0); ln = np.hypot(d[:, 0], d[:, 1])
     u = d / ln[:, None]; nrm = np.column_stack([-u[:, 1], u[:, 0]]); a = np.vstack([nrm[:1], nrm]); b = np.vstack([nrm, nrm[-1:]])
@@ -402,8 +637,18 @@ def ribbon(mesh, c, w, mat, z, info=0, cap=True, along0=0.0, skirt=0.0, skmat=No
     N = len(c); w8 = np.minimum(255, np.round(w * 4))
     v = np.empty((2 * N, 4)); v[0::2, :2] = l; v[1::2, :2] = r; v[0::2, 2] = v[1::2, 2] = z; v[0::2, 3] = v[1::2, 3] = sv
     if lay:
-        zl, zr = surface(l[:, 0], l[:, 1]), surface(r[:, 0], r[:, 1]); up = np.maximum(0, surface(c[:, 0], c[:, 1]) - (zl + zr) / 2) + LAY
+        # lifted by as much as the land rises above the strip anywhere across it, at each point and half way to the next
+        zl, zr = surface(l[:, 0], l[:, 1]), surface(r[:, 0], r[:, 1]); up = np.zeros(N)
+        for f in (.25, .5, .75): q = l + (r - l) * f; up = np.maximum(up, surface(q[:, 0], q[:, 1]) - (zl + (zr - zl) * f))
+        lm, rm, zlm, zrm = (l[:-1] + l[1:]) / 2, (r[:-1] + r[1:]) / 2, (zl[:-1] + zl[1:]) / 2, (zr[:-1] + zr[1:]) / 2; um = np.zeros(N - 1)
+        for f in (0, .25, .5, .75, 1): q = lm + (rm - lm) * f; um = np.maximum(um, surface(q[:, 0], q[:, 1]) - (zlm + (zrm - zlm) * f))
+        up[:-1] = np.maximum(up[:-1], um); up[1:] = np.maximum(up[1:], um); up = np.minimum(up, 1.5) + LAY
+        if lift is not None: up = up + lift
         v[0::2, 2] = zl + up; v[1::2, 2] = zr + up
+        if level is not None:
+            f = np.clip(np.asarray(lift, float) / 0.5, 0, 1); v[0::2, 2] += (level - v[0::2, 2]) * f; v[1::2, 2] += (level - v[1::2, 2]) * f
+    bank = np.zeros(N)
+    if hug is not None and not lay: bank = np.clip((surface(l[:, 0], l[:, 1]) - surface(r[:, 0], r[:, 1])) / 2, -1.5, 1.5) * hug; v[0::2, 2] = z + bank; v[1::2, 2] = z - bank
     at = np.empty((2 * N, 4)); at[:, 0] = mat; at[0::2, 1] = 0; at[1::2, 1] = 255; at[0::2, 2] = at[1::2, 2] = w8; at[:, 3] = info
     i = np.arange(N - 1) * 2; idx = np.column_stack([i + 1, i + 3, i, i, i + 3, i + 2])
     mesh.add(v, at, idx)
@@ -411,16 +656,62 @@ def ribbon(mesh, c, w, mat, z, info=0, cap=True, along0=0.0, skirt=0.0, skmat=No
     for e, sg, on in ((0, -1, caps[0]), (N - 1, 1, caps[1])):
         if not on: continue
         dirv = u[0 if e == 0 else -1] * sg; nv = np.array([-dirv[1], dirv[0]]); th = np.linspace(0, math.pi, 9)
-        pts = c[e] + w[e] / 2 * (np.outer(np.cos(th), nv) * -1 + np.outer(np.sin(th), dirv)); V = np.column_stack([pts, surface(pts[:, 0], pts[:, 1]) + up[e] if lay else np.full(9, z[e]), sv[e] + sg * np.sin(th) * w[e] * 2])  # the cap carries the distance along on past the end, so the strip's lamp light runs into it
+        pts = c[e] + w[e] / 2 * (np.outer(np.cos(th), nv) * -1 + np.outer(np.sin(th), dirv)); V = np.column_stack([pts, (np.full(9, (v[2 * e, 2] + v[2 * e + 1, 2]) / 2) if lift is not None else surface(pts[:, 0], pts[:, 1]) + up[e]) if lay else np.full(9, z[e]), sv[e] + sg * np.sin(th) * w[e] * 2])  # the cap carries the distance along on past the end, so the strip's lamp light runs into it
         ac = np.tile([mat, 128, w8[e], info], (9, 1)); ac[:, 1] = np.clip(127.5 - 127.5 * np.cos(th) * 1, 0, 255)
         mesh.add(V, ac, [j for q in range(1, 8) for j in (0, q, q + 1)])
+    if lay and lift is not None:
+        for side, zs, sg, zt in ((l, zl, 1, v[0::2, 2]), (r, zr, -1, v[1::2, 2])):
+            V = np.empty((2 * N, 4)); V[0::2, :2] = V[1::2, :2] = side; V[0::2, 2] = zt; V[1::2, 2] = np.minimum(zs, zt) - 0.3; V[:, 3] = 0
+            A = np.tile([MAT['deckside'], 128, 0, 0], (2 * N, 1)); j = np.arange(N - 1) * 2
+            I = np.column_stack([j, j + 1, j + 2, j + 1, j + 3, j + 2]) if sg > 0 else np.column_stack([j, j + 2, j + 1, j + 1, j + 2, j + 3]); mesh.add(V, A, I)
     if skirt:
         for side, sg in ((l, 1), (r, -1)):
-            V = np.empty((2 * N, 4)); V[0::2, :2] = V[1::2, :2] = side; V[0::2, 2] = z + (0.75 if skmat is not None else 0); V[1::2, 2] = z - skirt; V[:, 3] = 0
+            V = np.empty((2 * N, 4)); V[0::2, :2] = V[1::2, :2] = side; V[0::2, 2] = z + sg * bank + (0.75 if skmat is not None else 0); V[1::2, 2] = z - skirt; V[:, 3] = 0
             A = np.tile([skmat if skmat is not None else MAT['deckside'], 128, 0, 0], (2 * N, 1)); j = np.arange(N - 1) * 2
             I = np.column_stack([j, j + 1, j + 2, j + 1, j + 3, j + 2]) if sg > 0 else np.column_stack([j, j + 2, j + 1, j + 1, j + 2, j + 3]); mesh.add(V, A, I)
         V = np.empty((2 * N, 4)); V[0::2, :2] = l; V[1::2, :2] = r; V[0::2, 2] = V[1::2, 2] = z - skirt; V[:, 3] = 0
         mesh.add(V, np.tile([MAT['deckside'], 128, 0, 0], (2 * N, 1)), np.column_stack([i, i + 3, i + 1, i, i + 2, i + 3]))
+def on_deck(g, x, n, h):
+    """The deck height under a small building whose middle is on a road bridge and whose roof is above it, else None."""
+    if not PROF or g.area > 250: return None
+    zl = float(height(x, n)); pt = shapely.points(x, n)
+    for j in rd_tree.query(pt, predicate='dwithin', distance=14.0):
+        if ('r', int(j)) not in PROF: continue
+        s, p, z = PROF[('r', int(j))]; r = ROADS[j]
+        if shapely.distance(r[0], pt) > float(r[3]) / 2 + 1.0: continue
+        zi = float(np.interp(shapely.line_locate_point(r[0], pt), s, z))
+        if zl + 1.5 < zi < zl + h - 1.0: return False if shapely.distance(r[0], pt) < float(r[3]) / 2 - 0.5 else zi  # mapped in the roadway itself: it is left out
+    return None
+SVC = {}
+def svc_ends(k):
+    """For a service road: how far the street it leaves from stands above the drawn land at each of its two ends (0 where it meets none)."""
+    if k not in SVC:
+        g = ROADS[k][0]; c = shapely.get_coordinates(g)[:, :2]; out = []
+        for e in (c[0], c[-1]):
+            L = 0.0
+            for j, _ in NODE.get(tuple(np.round(e, 2).tolist()), ()):
+                sj = float(shapely.line_locate_point(ROADS[j][0], shapely.points(e))); q = shapely.get_coordinates(shapely.line_interpolate_point(ROADS[j][0], [max(0.0, sj - 1), min(ROADS[j][0].length, sj + 1)]))
+                L = max(L, float(lift_at(e[0], e[1], q[1] - q[0])[0]))
+            out.append(L)
+        SVC[k] = (out[0], out[1], float(g.length))
+    return SVC[k]
+def raised(c, cl, k=None, s=None):
+    """The lift of a road's points near a measured bridge, or None where it lies on the land as drawn. A service road is
+    not lifted for its own sake (a car park on walls), but where it leaves a lifted street it starts at that street's
+    height and runs down to the land, like a drive down a bank."""
+    if APP['tree'] is None or cl > 6: return None
+    if cl == 6:
+        if k is None or s is None: return None
+        L0, L1, ll = svc_ends(k)
+        if max(L0, L1) < 0.3: return None
+        s = np.asarray(s, float); lf = L0 * np.clip(1 - s / min(ll, max(25.0, L0 / 0.08)), 0, 1) + L1 * np.clip(1 - (ll - s) / min(ll, max(25.0, L1 / 0.08)), 0, 1)
+        return lf if float(lf.max()) > 0.05 else None
+    lf = lift_at(c[:, 0], c[:, 1], tangents(c)); return lf if float(lf.max()) > 0.05 else None
+def level_of(c, w, lf):
+    """The height of a raised road at each point, level across w: its lifted middle, or the highest land across it if that is higher."""
+    w = np.broadcast_to(np.asarray(w, float), (len(c),)); t = tangents(c); t = t / (np.hypot(t[:, 0], t[:, 1])[:, None] + 1e-9); nrm = np.column_stack([-t[:, 1], t[:, 0]])
+    hi = np.max([surface(c[:, 0] + nrm[:, 0] * w * f, c[:, 1] + nrm[:, 1] * w * f) for f in (-.5, -.25, .25, .5)], axis=0)
+    return np.maximum(height(c[:, 0], c[:, 1]) + lf, hi) + LAY
 def clip_lines(g, bx):
     r = shapely.intersection(g, bx)
     for p in shapely.get_parts(r):
@@ -486,10 +777,15 @@ def ground_tile(tx, ty):
     for k in surf:
         _, cl, mat, w, _, _, one, nl, _, link, _ = ROADS[k]
         if cl in (2, 3, 4, 5) and not link:
-            for c, s, plain, cap in P[k]: ribbon(ov_, c, width_along(k, s) + (3.6 if cl < 5 else 2.6), MAT['sidewalk'], height(c[:, 0], c[:, 1]), cap=cap, lay=True)
+            for c, s, plain, cap in P[k]:
+                lf = raised(c, cl); ws = width_along(k, s) + (3.6 if cl < 5 else 2.6)
+                ribbon(ov_ if lf is None else st, c, ws, MAT['sidewalk'], height(c[:, 0], c[:, 1]), cap=cap, lay=True, lift=lf, level=None if lf is None else level_of(c, ws, lf) - 0.08)  # raised strips hide one another by height alone, so the pavement sits a step under its road
     for k in surf:
         _, cl, mat, w, _, _, one, nl, _, link, _ = ROADS[k]; info = min(nl, 15) | (16 if one else 0) | (32 if link else 0)
-        for c, s, plain, cap in P[k]: ribbon(ov_, c, width_along(k, s), mat, height(c[:, 0], c[:, 1]), info | (64 if plain else 0), cap=cap, along0=float(s[0]), lay=True)
+        for c, s, plain, cap in P[k]:
+            lf = raised(c, cl, k, s); wr = width_along(k, s); ws = wr + ((3.6 if cl < 5 else 2.6) if cl in (2, 3, 4, 5) and not link else 0.0)
+            tp = 128 if isinstance(wr, np.ndarray) and float(np.ptp(wr)) > 0.3 else 0  # a funnel carries no drawn traffic: cars squeezed into narrowing lanes pile up
+            ribbon(ov_ if lf is None else st, c, wr, mat, height(c[:, 0], c[:, 1]), info | (64 if plain else 0) | tp, cap=cap, along0=float(s[0]) + ALONG.get(k, 0.0), lay=True, lift=lf, level=None if lf is None else level_of(c, ws, lf))
     for k in rn_tree.query(bx.buffer(40), predicate='intersects'):
         g, kd, w = RUN[k]
         if kd == 'taxiway':
@@ -501,17 +797,18 @@ def ground_tile(tx, ty):
     for k in rl_tree.query(bx, predicate='intersects'):
         g, kd, br, tn, nm, sv = RAILS[k]
         if br: continue
-        for p in clip_lines(g, bx): c = densify(shapely.get_coordinates(p)[:, :2], STEP); ribbon(ov_, c, 3.0, MAT['rail'], height(c[:, 0], c[:, 1]), 1 if kd in ('light_rail', 'tram') else 0, cap=False, along0=float(shapely.line_locate_point(g, shapely.points(c[0]))), lay=True)
+        for p in clip_lines(g, bx): c = densify(shapely.get_coordinates(p)[:, :2], STEP); lf = None if tn else raised(c, 2); ribbon(ov_ if lf is None else st, c, 3.0, MAT['rail'], height(c[:, 0], c[:, 1]), 1 if kd in ('light_rail', 'tram') else 0, cap=False, along0=float(shapely.line_locate_point(g, shapely.points(c[0]))), lay=True, lift=lf)
     for tag, arr, tree in (('r', ROADS, rd_tree), ('t', RAILS, rl_tree)):
         for k in tree.query(bx, predicate='intersects'):
             if (tag, k) not in PROF: continue
             s, p, z = PROF[(tag, k)]; m = p[len(p) // 2]
             if not (x0 <= m[0] < x0 + TILE and n0 <= m[1] < n0 + TILE): continue
-            if tag == 'r': w, mat, info = width_along(k, s), ROADS[k][2], min(ROADS[k][7], 15) | (16 if ROADS[k][6] else 0); cl = ROADS[k][1]
+            if tag == 'r': w, mat, info = width_along(k, s), ROADS[k][2], min(ROADS[k][7], 15) | (16 if ROADS[k][6] else 0) | (32 if ROADS[k][9] else 0); cl = ROADS[k][1]
             else: w, mat, info, cl = 3.6, MAT['rail'], 0, 2
-            sw_ = cl in (2, 3, 4, 5) and tag == 'r'
-            ribbon(st, p, w + (2.4 if sw_ else 0.8), MAT['sidewalk'] if sw_ else MAT['deckside'], z - 0.06, cap=False, skirt=1.2 if cl < 6 else 0.5, skmat=MAT['deckside'] if cl < 6 else None)
-            ribbon(st, p, w, mat, z + 0.05, info, cap=False)
+            sw_ = cl in (2, 3, 4, 5) and tag == 'r' and not ROADS[k][9]; a0 = ALONG.get(k, 0.0) if tag == 'r' else 0.0
+            hug = np.clip(1.5 - (z - surface(p[:, 0], p[:, 1]) - lift_at(p[:, 0], p[:, 1], tangents(p)) * (cl <= 5)) / 0.8, 0, 1) if HAG is not None else None  # low over the land or the road it meets
+            ribbon(st, p, w + ((3.6 if cl < 5 else 2.6) if sw_ else 0.8), MAT['sidewalk'] if sw_ else MAT['deckside'], z - 0.06, cap=False, skirt=1.2 if cl < 6 else 0.5, skmat=MAT['deckside'] if cl < 6 else None, hug=hug)
+            ribbon(st, p, w, mat, z + 0.05, info, cap=False, along0=a0, hug=hug)
     S_ = {**secs('b', base, x0 + 500, n0 + 500), **secs('o', ov_, x0 + 500, n0 + 500), **secs('s', st, x0 + 500, n0 + 500), **secs('w', wa, x0 + 500, n0 + 500)}
     if not S_: return None
     write(f'{OUT}/g/{tx}_{ty}.bin', {}, S_)
@@ -575,12 +872,12 @@ def parse_num(s):
     return float(m.group(0)) if m else None
 
 # OSM buildings lookup for heights, levels, names, and building type
-OB = []
+OB, OBT = [], []  # OBT: the height is a surveyed tag, not a count of floors
 for g, btype, nm, ht, lv, rs in L.get('osm_building', []):
     h = parse_num(ht)
     fl = parse_num(lv)
     if h is None and fl: h = fl * 3.2 + 1.2
-    OB.append((g, g.representative_point(), btype or '', nm or '', h, fl, rs or ''))
+    OB.append((g, g.representative_point(), btype or '', nm or '', h, fl, rs or '')); OBT.append(parse_num(ht) is not None)
 OTREE = STRtree([x[1] for x in OB]) if OB else None
 
 rows = con.execute(f"select height, num_floors, min_height, roof_shape, subtype, class, has_parts, name, wkb from '{GEO}/overture/building.parquet'").fetchall()
@@ -705,20 +1002,23 @@ def building_tile(tx, ty):
         hgt, fl, minh, rs, sub, cls, parts, name, _ = rows[k]; g = bg[k]; x, n = cent[k]
         if BAREA[k] < 12: continue
         bld_geoms.append(g)
-        osm_h, osm_fl, osm_nm, osm_ty = None, None, '', ''
+        osm_h, osm_fl, osm_nm, osm_ty, tagged = None, None, '', '', False
         if OTREE is not None:
             hits = OTREE.query(g, predicate='intersects')
             for j in hits:
                 _, _, bt_, nm_, h_, fl_, _ = OB[j]
                 if nm_ and not osm_nm: osm_nm = nm_
                 if bt_ and bt_ != 'yes' and not osm_ty: osm_ty = bt_
-                if h_ and (osm_h is None or h_ > osm_h): osm_h = h_
+                if h_ and (osm_h is None or h_ > osm_h): osm_h = h_; tagged = OBT[j]
                 if fl_ and (osm_fl is None or fl_ > osm_fl): osm_fl = fl_
         nm = name or osm_nm or ''
         bcls = cls or osm_ty or ''
         h = float(hgt) if (hgt and hgt > 2) else osm_h
         floors = fl or osm_fl
         if h is None and floors: h = float(floors) * 3.2 + 1.2
+        if not tagged:  # a measured roof beats a height worked out from floors or from a picture; a height someone wrote down stays
+            m_ = roof(g)
+            if m_: h = m_
         hood = hood_at(x, n)
         if h is None:
             if re.search(r'windmill|lighthouse', nm, re.I): h = 21.0
@@ -731,9 +1031,12 @@ def building_tile(tx, ty):
             elif BAREA[k] < 240: h = 6.8 + rnd01(x, n) * 2.2
             else: h = 8.0
         h = float(np.clip(h, 2.6, 120)); r = rnd01(x, n)
+        zdk = on_deck(g, x, n, h)  # a bridge-keeper's house stands on the deck, not in the river under it
+        if zdk is False: continue
+        if zdk is not None: h = float(np.clip(float(height(x, n)) + h - zdk, 3.0, 6.0))
         lm = landmark(nm)
         for p in polys(g):
-            c = shapely.get_coordinates(p); z0 = float(height(c[:, 0], c[:, 1]).min()); area = p.area
+            c = shapely.get_coordinates(p); z0 = float(height(c[:, 0], c[:, 1]).min()) if zdk is None else zdk; area = p.area
             sty_name, tint = lm if lm else (style(hood, h, area, bcls, sub or '', r), 0)
             sty = STY[sty_name]; o = obb(p)
             if o is None: continue
@@ -825,6 +1128,17 @@ def run(job):
     except Exception: print('ERR', job, traceback.format_exc()[-900:], flush=True); return k, None
 
 if __name__ == '__main__':
+    banks = []  # roads lifted near bridges, so that buses ride them too
+    if APP['tree'] is not None:
+        for r in ROADS:
+            if r[4] or r[1] > 5 or r[0].length < 1: continue
+            q = shapely.get_coordinates(shapely.line_interpolate_point(r[0], np.linspace(0, r[0].length, max(2, int(r[0].length / 8) + 1)))); lf = lift_at(q[:, 0], q[:, 1], tangents(q))
+            if float(lf.max()) > 0.3: banks.append(('r', q, height(q[:, 0], q[:, 1]) + lf + LAY))
+        for r in RAILS:
+            if r[2] or r[3] or r[0].geom_type != 'LineString' or r[0].length < 1: continue
+            q = shapely.get_coordinates(shapely.line_interpolate_point(r[0], np.linspace(0, r[0].length, max(2, int(r[0].length / 8) + 1)))); lf = lift_at(q[:, 0], q[:, 1], tangents(q))
+            if float(lf.max()) > 0.3: banks.append(('t', q, height(q[:, 0], q[:, 1]) + lf + LAY))
+    pickle.dump([(k[0], v[1], v[2]) for k, v in PROF.items() if k[0] == 't' or ROADS[k[1]][1] <= 5] + banks, open(GEO + '/ras/decks.pkl', 'wb'))  # for shapes.py: route lines ride the decks of roads and railways
     jobs = []
     rng = [(tx, ty) for tx in range(TX0, TX1 + 1) for ty in range(TY0, TY1 + 1)]
     if ONLY == 'core': rng = [(x, y) for x, y in rng if -14 <= x <= 14 and -12 <= y <= 12]
