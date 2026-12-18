@@ -70,6 +70,9 @@ export interface City {
     form?: string;
     /** the Sources paragraph: strings, and [label, address] pairs for links */
     credits?: (string | [string, string])[];
+    /** credits a provider asks to see on the map itself: [label, address] links shown in its bottom right corner, open on
+     *  arrival and folded to © once the map is used. A third item names a feed, and the link shows only while that feed runs */
+    mapCredit?: [string, string, string?][];
     /** who runs this, and what it is not */
     standing?: string;
     /** the local name of the bike share, and of any layer in the Layers panel by its id */

@@ -52,7 +52,8 @@ def load_gtfs(zip_path):
     if 'shapes.txt' not in z.namelist(): print('no shapes.txt in', zip_path, flush=True); return
     rd = lambda f: csv.DictReader(io.TextIOWrapper(z.open(f), 'utf-8-sig'))
     routes = {r['route_id']: r for r in rd('routes.txt')}
-    # pick up to 2 representative shapes per (route_short_name, direction_id)
+    # Rail: the most used shape per (route, direction). Buses: every variant, most used first, because a bus route often
+    # has a dozen patterns and a bus on a pattern with no line cannot be kept on its streets (see the cover test below).
     by_rd = collections.defaultdict(collections.Counter)
     for t in rd('trips.txt'):
         sid = t.get('shape_id')
@@ -61,10 +62,11 @@ def load_gtfs(zip_path):
         if not kind(r.get('route_type')): continue
         key = (r.get('route_short_name') or r.get('route_long_name') or t['route_id'], t.get('direction_id') or '0', t['route_id'])
         by_rd[key][sid] += 1
-    want = collections.defaultdict(list)
+    want = collections.defaultdict(list); rank = collections.Counter()
     for (rname, d, rid), cnt in by_rd.items():
-        top_sid = cnt.most_common(1)[0][0]
-        want[top_sid].append((rname, int(d) if d.isdigit() else 0, rid))
+        is_bus = kind(routes[rid].get('route_type')) == 'bus'
+        for sid, n in cnt.most_common(40 if is_bus else 1):
+            want[sid].append((rname, int(d) if d.isdigit() else 0, rid)); rank[sid] = max(rank[sid], n)
 
     pts = collections.defaultdict(list)
     for r in rd('shapes.txt'):
@@ -72,8 +74,8 @@ def load_gtfs(zip_path):
         if sid in want:
             pts[sid].append((int(r['shape_pt_sequence']), float(r['shape_pt_lon']), float(r['shape_pt_lat'])))
 
-    seen = collections.defaultdict(list)
-    for sid, v in pts.items():
+    seen = collections.defaultdict(list); cover = {}
+    for sid, v in sorted(pts.items(), key=lambda kv: -rank[kv[0]]):
         if len(v) < 2: continue
         a = np.array(sorted(v))
         # quick bbox reject in degrees
@@ -84,10 +86,15 @@ def load_gtfs(zip_path):
         for seg in clip_ls(raw):
             g = seg.simplify(4)
             for rname, d, rid in want[sid]:
-                if any(g.hausdorff_distance(o) < 40 for o in seen[rname, d]) or len(seen[rname, d]) >= 3:
+                r = routes[rid]; mode = kind(r.get('route_type'))
+                if mode == 'bus':
+                    # a variant earns a line only for the streets no earlier line of this route and direction runs along
+                    c = cover.get((rname, d))
+                    if c is not None and (len(seen[rname, d]) >= 16 or shapely.difference(g, c).length < 120): continue
+                    cover[rname, d] = g.buffer(30) if c is None else shapely.union(c, g.buffer(30))
+                elif any(g.hausdorff_distance(o) < 40 for o in seen[rname, d]) or len(seen[rname, d]) >= 3:
                     continue
                 seen[rname, d].append(g)
-                r = routes[rid]; mode = kind(r.get('route_type'))
                 if mode != 'bus':
                     m = max(2, int(g.length / 40) + 1)
                     p = shapely.get_coordinates(shapely.line_interpolate_point(g, np.linspace(0, g.length, m)))
