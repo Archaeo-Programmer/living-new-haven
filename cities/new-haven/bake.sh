@@ -1,0 +1,15 @@
+#!/bin/sh
+# New Haven's recipe: the worldwide bake, with Connecticut's 2023 statewide LiDAR fetched first.
+# Run through `npm run bake` (tools/bake.sh), which sets CITY, ROOT, G (downloads) and OUT (tiles).
+# The LiDAR step downloads about 1.5 GB once, into $G/lidar, and writes $G/ras/hag2.npy (height above ground at 2 m).
+# If the state's server cannot be reached the bake carries on without it.
+set -e
+: "${ROOT:?run this with: npm run bake}"; cd "$ROOT"
+V=$ROOT/.geo/venv-world
+[ -x "$V/bin/python" ] || { uv venv -q --python 3.12 "$V"; uv pip install -q --python "$V/bin/python" -r tools/bake/requirements.txt; }
+mkdir -p "$G/ras" "$G/lidar"
+# lidar/v2 marks a fetch by the corrected script; the first version left half of every surface piece empty
+[ -s "$G/lidar/v2" ] || { rm -f "$G/ras/hag2.npy"; "$V/bin/python" cities/new-haven/bake/fetch_lidar.py "$G" || echo "lidar: not fetched this time; the bake carries on without it"; }
+# the land itself from the same survey: fill_dtm.py takes ras/dtm10.npy as the ground and fills any gaps from the open tiles
+if [ -s "$G/ras/hag2.npy" ] && [ "$G/ras/dtm10_2023.npy" -nt "$G/ras/dtm10.npy" ]; then cp "$G/ras/dtm10_2023.npy" "$G/ras/dtm10.npy"; rm -f "$G/ras/dtm10f.npy"; fi
+exec sh tools/bake/world.sh

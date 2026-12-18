@@ -62,12 +62,14 @@
   },
   "text": {
     "searchHint": "Try “Chapel Street”, “East Rock”, “Route 212”, “New Haven Line” or “tide”.",
+    "buildingRest": "Footprint: OpenStreetMap and Overture. Height: Connecticut statewide LiDAR 2023 or OSM; may predate recent construction",
+    "form": "Land, bridge and building heights are LiDAR survey data; colors, windows and trees are stylized.",
     "mapCredit": [
       ["© OpenStreetMap contributors", "https://www.openstreetmap.org/copyright"],
       ["Amtrak trains: Amtraker", "https://amtraker.com", "transit-amtrak"]
     ],
     "credits": [
-      "Map: © ", ["OpenStreetMap contributors", "https://www.openstreetmap.org/copyright"], " and Overture Maps Foundation. Transit: CTtransit, MTA Metro-North Railroad, CTrail and Amtrak. Amtrak train positions, when shown: ",
+      "Map: © ", ["OpenStreetMap contributors", "https://www.openstreetmap.org/copyright"], " and Overture Maps Foundation. Terrain, bridge and building heights: Connecticut statewide LiDAR 2023, ", ["CT ECO", "https://cteco.uconn.edu/"], ". Transit: CTtransit, MTA Metro-North Railroad, CTrail and Amtrak. Amtrak train positions, when shown: ",
       ["Amtraker", "https://amtraker.com"], ". Aircraft: ", ["adsb.fi", "https://adsb.fi/"], " and ", ["adsb.lol", "https://adsb.lol/"], " (ODbL). Ships: ",
       ["Open Waters", "https://openwaters.io/"], ". Weather and water: ", ["Open-Meteo", "https://open-meteo.com/"], " (CC BY 4.0) and NOAA. "
     ],
