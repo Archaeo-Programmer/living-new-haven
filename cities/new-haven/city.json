@@ -61,17 +61,20 @@
     ]
   },
   "text": {
+    "bikeshare": "Shared scooters & e-bikes",
+    "layers": { "bikes": "Shared scooters & e-bikes" },
     "searchHint": "Try “Chapel Street”, “East Rock”, “Route 212”, “New Haven Line” or “tide”.",
     "buildingRest": "Footprint: OpenStreetMap and Overture. Roof shape and height: Connecticut 3D buildings 2023 where available, otherwise statewide LiDAR 2023 or OSM; may predate recent construction",
     "form": "Land, bridge and building heights are LiDAR survey data; colors, windows and trees are stylized.",
     "mapCredit": [
       ["© OpenStreetMap contributors", "https://www.openstreetmap.org/copyright"],
-      ["Amtrak trains: Amtraker", "https://amtraker.com", "transit-amtrak"]
+      ["Amtrak trains: Amtraker", "https://amtraker.com", "transit-amtrak"],
+      ["311 requests: SeeClickFix (CC BY-NC-SA)", "https://seeclickfix.com/new-haven", "seeclickfix"]
     ],
     "credits": [
       "Map: © ", ["OpenStreetMap contributors", "https://www.openstreetmap.org/copyright"], " and Overture Maps Foundation. Terrain, bridge and building heights: Connecticut statewide LiDAR 2023, ", ["CT ECO", "https://cteco.uconn.edu/"], ". Roof shapes: Connecticut 3D buildings 2023, CT GIS Office. Transit: CTtransit, MTA Metro-North Railroad, CTrail and Amtrak. Amtrak train positions, when shown: ",
       ["Amtraker", "https://amtraker.com"], ". Aircraft: ", ["adsb.fi", "https://adsb.fi/"], " and ", ["adsb.lol", "https://adsb.lol/"], " (ODbL). Ships: ",
-      ["Open Waters", "https://openwaters.io/"], ". Weather and water: ", ["Open-Meteo", "https://open-meteo.com/"], " (CC BY 4.0) and NOAA. "
+      ["Open Waters", "https://openwaters.io/"], ". Weather and water: ", ["Open-Meteo", "https://open-meteo.com/"], " (CC BY 4.0) and NOAA. 311 requests: ", ["SeeClickFix", "https://seeclickfix.com/new-haven"], " (CC BY-NC-SA 3.0 US). Port calls: IMF PortWatch. Public art and city news: City of New Haven. Campus events: Yale University. Shared scooters and e-bikes: Veo. "
     ],
     "standing": "An independent experiment. Not affiliated with or endorsed by any data provider. Not for navigation, safety or travel decisions."
   }

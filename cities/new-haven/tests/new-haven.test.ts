@@ -6,6 +6,11 @@ import { localTime } from '../../../server/src/core/adapter.ts';
 import { toX, toZ } from '../../../shared/geo.ts';
 import { CITY } from '../../../shared/city.ts';
 import { inBounds } from '../../../shared/model.ts';
+import { event, serviceName, where } from '../adapters/civic/requests.ts';
+import { headline } from '../adapters/civic/news.ts';
+import { localistRaws } from '../adapters/culture/calendars.ts';
+import { select } from '../adapters/culture/_events.ts';
+import { groups } from '../adapters/roads/veo.ts';
 
 // What is true of New Haven in particular. The tests every city must pass are in tests/.
 
@@ -44,5 +49,59 @@ describe('sources', () => {
     const src = (f: string) => readFileSync(join(dir, f), 'utf8');
     expect(src('transit/amtrak.ts')).toContain("requires: ['AMTRAKER_PERMISSION']");
     expect(src('roads/ctroads.ts').match(/requires: \['CTROADS_API_KEY'\]/g)?.length).toBe(2);
+  });
+});
+
+describe('311 requests', () => {
+  const base = { id: 1, status: 'Open', lat: 41.3083, lng: -72.9279, created_at: '2026-12-18T22:44:28-05:00', html_url: 'https://seeclickfix.com/issues/1' };
+  it('shows public infrastructure at its street, without the house number or the reporter\'s words', () => {
+    const e = event({ ...base, address: '82 S Water St New Haven, CT, 06519, USA', request_type: { title: 'NHFD - Fire Hydrants', organization: 'New Haven' }, summary: 'x' })!;
+    expect(e.title).toBe('Fire hydrants: S Water St'); expect(e.place).toBe('S Water St, New Haven'); expect(e.lat).toBe(41.3083);
+    expect(e.title + e.place + e.detail).not.toMatch(/\d/);
+  });
+  it('rounds private matters to about 100 m and names no street', () => {
+    const e = event({ ...base, lat: 41.30834, lng: -72.92786, address: '10 Elm St New Haven, CT', request_type: { title: 'Parking Violation', organization: 'New Haven' } })!;
+    expect(e.title).toBe('Parking violation'); expect(e.lat).toBe(41.308); expect(e.lon).toBe(-72.928); expect(e.url).toBe('https://seeclickfix.com/new-haven');
+  });
+  it('drops sensitive and private-visibility requests', () => {
+    expect(event({ ...base, request_type: { title: 'Housing Code Complaint' } })).toBeNull();
+    expect(event({ ...base, private_visibility: true, request_type: { title: 'Potholes' } })).toBeNull();
+  });
+  it('tidies names and addresses', () => {
+    expect(serviceName('Speed Bump Requests - Internal')).toBe('Speed bump requests');
+    expect(where('1 Main St West Haven, CT')).toEqual({ street: 'Main St', town: 'West Haven' });
+  });
+});
+
+describe('city news', () => {
+  it('takes headlines out of capitals and leaves the rest alone', () => {
+    expect(headline('STATEMENT BY MAYOR ELICKER ON U.S. DOJ’S INTENT TO SEND MONITORS')).toBe('Statement by Mayor Elicker on U.S. DOJ’s Intent to Send Monitors');
+    expect(headline('Sign Up for Fraud Alerts!')).toBe('Sign Up for Fraud Alerts!');
+  });
+});
+
+describe('events', () => {
+  const now = Date.parse('2026-12-18T12:00:00-05:00'), geo = { latitude: '41.3116', longitude: '-72.9272' };
+  const ev = (o: object) => ({ event: { id: 1, title: 'Winter Exhibition', status: 'live', experience: 'inperson', location_name: 'Beinecke Library', geo, localist_url: 'https://events.yale.edu/event/x', ...o } });
+  it('shows a long-running exhibition once', () => {
+    const run = ev({ recurring: true, event_instances: ['18', '19', '20'].map((d, k) => ({ event_instance: { id: k, start: `2026-12-${d}T00:00:00-05:00`, all_day: true } })) });
+    const out = select('yale-events', localistRaws([run]), { kind: 'university', requirePlace: true }, now);
+    expect(out.length).toBe(1); expect(out[0].kind).toBe('museum'); expect(out[0].place).toBe('Beinecke Library');
+  });
+  it('drops virtual events and events with no position', () => {
+    const inst = [{ event_instance: { id: 9, start: '2026-12-18T16:00:00-05:00', all_day: false } }];
+    expect(localistRaws([ev({ experience: 'virtual', event_instances: inst })]).length).toBe(0);
+    expect(select('yale-events', localistRaws([ev({ geo: {}, event_instances: inst })]), { kind: 'university', requirePlace: true }, now).length).toBe(0);
+  });
+});
+
+describe('shared scooters', () => {
+  it('groups parked vehicles into one point per square, with no vehicle ids', () => {
+    const b = (id: string, lat: number, lon: number, type = '1', o = {}) => ({ bike_id: id, lat, lon, vehicle_type_id: type, ...o });
+    const out = groups([b('a', 41.30801, -72.92801), b('b', 41.30812, -72.92789), b('c', 41.30805, -72.92795, '3'), b('d', 41.31500, -72.92000), b('e', 41.31501, -72.92001, '1', { is_disabled: true })],
+      (t) => (t === '3' ? 'bicycle' : 'scooter'), 0, 0);
+    expect(out.length).toBe(2);
+    const g = out.find((e) => e.label === 'Veo: 2 scooters, 1 e-bike')!; expect(g).toBeTruthy(); expect(g.props.bikes).toBe(1);
+    expect(JSON.stringify(out)).not.toMatch(/"a"|bike_id/);
   });
 });
