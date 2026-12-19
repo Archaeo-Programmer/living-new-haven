@@ -769,9 +769,13 @@ def ground_tile(tx, ty):
             drape(ov_, q, cells, ct, MAT[c], height, rnd=k % 256)
     rk = [k for k in rd_tree.query(bx.buffer(20), predicate='intersects')]
     surf = sorted([k for k in rk if not ROADS[k][4]], key=lambda k: (-ROADS[k][1], k))
+    bxr = bx.buffer(16, join_style='mitre')
     def pieces(k):
         g = ROADS[k][0]
-        for p in clip_lines(g, bx.buffer(0.01)):
+        # A strip ends square across its road, so one cut exactly at the tile's edge leaves a wedge of this tile uncovered
+        # wherever the road crosses the edge at an angle; the neighbour's strip pokes into that wedge, but this tile's own
+        # ground areas are painted over it. So each tile draws its roads a little past its edge and the two overlap.
+        for p in clip_lines(g, bxr):
             c = densify(shapely.get_coordinates(p)[:, :2], STEP); s0 = float(shapely.line_locate_point(g, shapely.points(c[0]))); yield c, s0
     P = {k: [sec for c, s0 in pieces(k) for sec in sections(k, c, s0)] for k in surf}
     for k in surf:
@@ -789,15 +793,15 @@ def ground_tile(tx, ty):
     for k in rn_tree.query(bx.buffer(40), predicate='intersects'):
         g, kd, w = RUN[k]
         if kd == 'taxiway':
-            for p in clip_lines(g, bx): c = densify(shapely.get_coordinates(p)[:, :2], STEP); ribbon(ov_, c, w, MAT['taxiway'], height(c[:, 0], c[:, 1]), lay=True)
+            for p in clip_lines(g, bx.buffer(w / 2 + 4, join_style='mitre')): c = densify(shapely.get_coordinates(p)[:, :2], STEP); ribbon(ov_, c, w, MAT['taxiway'], height(c[:, 0], c[:, 1]), lay=True)
     for k in rn_tree.query(bx.buffer(40), predicate='intersects'):
         g, kd, w = RUN[k]
         if kd == 'runway':
-            for p in clip_lines(g, bx): c = densify(shapely.get_coordinates(p)[:, :2], STEP); ribbon(ov_, c, max(w, 30), MAT['runway'], height(c[:, 0], c[:, 1]), 0, cap=False, along0=float(shapely.line_locate_point(g, shapely.points(c[0]))), lay=True)
-    for k in rl_tree.query(bx, predicate='intersects'):
+            for p in clip_lines(g, bx.buffer(max(w, 30) / 2 + 4, join_style='mitre')): c = densify(shapely.get_coordinates(p)[:, :2], STEP); ribbon(ov_, c, max(w, 30), MAT['runway'], height(c[:, 0], c[:, 1]), 0, cap=False, along0=float(shapely.line_locate_point(g, shapely.points(c[0]))), lay=True)
+    for k in rl_tree.query(bxr, predicate='intersects'):
         g, kd, br, tn, nm, sv = RAILS[k]
         if br: continue
-        for p in clip_lines(g, bx): c = densify(shapely.get_coordinates(p)[:, :2], STEP); lf = None if tn else raised(c, 2); ribbon(ov_ if lf is None else st, c, 3.0, MAT['rail'], height(c[:, 0], c[:, 1]), 1 if kd in ('light_rail', 'tram') else 0, cap=False, along0=float(shapely.line_locate_point(g, shapely.points(c[0]))), lay=True, lift=lf)
+        for p in clip_lines(g, bxr): c = densify(shapely.get_coordinates(p)[:, :2], STEP); lf = None if tn else raised(c, 2); ribbon(ov_ if lf is None else st, c, 3.0, MAT['rail'], height(c[:, 0], c[:, 1]), 1 if kd in ('light_rail', 'tram') else 0, cap=False, along0=float(shapely.line_locate_point(g, shapely.points(c[0]))), lay=True, lift=lf)
     for tag, arr, tree in (('r', ROADS, rd_tree), ('t', RAILS, rl_tree)):
         for k in tree.query(bx, predicate='intersects'):
             if (tag, k) not in PROF: continue
@@ -970,9 +974,12 @@ for g, cl, mat, w, br, lyr, one, nl, name, link, lit in ROADS:
         is_lit = (cl <= 5 and h_name in TOWNS)
     if not is_lit: continue
     step = 44.0 if cl <= 3 else 56.0
-    for s in np.arange(step * 0.5, g.length, step):
-        pt = g.interpolate(float(s))
-        LIGHTS[(int(pt.x // TILE), int(pt.y // TILE))].append((float(pt.x), float(pt.y)))
+    # a lamp stands at the kerb, on alternate sides of the street, not over the centre line
+    for i, s in enumerate(np.arange(step * 0.5, g.length, step)):
+        pt = g.interpolate(float(s)); p2 = g.interpolate(float(min(s + 2.0, g.length))); p1 = g.interpolate(float(max(s - 2.0, 0.0)))
+        dx, dy = p2.x - p1.x, p2.y - p1.y; d = math.hypot(dx, dy) or 1.0; off = (w / 2 + 0.7) * (1 if i % 2 == 0 else -1)
+        lx, ly = pt.x - dy / d * off, pt.y + dx / d * off
+        LIGHTS[(int(lx // TILE), int(ly // TILE))].append((float(lx), float(ly)))
 LIGHTS = {k: np.array(v[:1200]) for k, v in LIGHTS.items()}
 
 # Canopy areas for organic tree synthesis in woods, parks & nature reserves 

@@ -24,7 +24,8 @@ void main(){
   int m=int(vMat+.5);
   ${'' /* far tiles give way, cell by cell, to loaded near tiles */}
   REFLCLIP
-  if(uMode>1.5&&farMasked(vL,uMaskLo)) discard;
+  ${'' /* a distant tile draws only inside its own square: a road strip ends square across its road, so it pokes past the edge, and there the mask cannot hide it from the detailed tile beside it */}
+  if(uMode>1.5&&(farMasked(vL,uMaskLo)||max(abs(vL.x),abs(vL.y))>2000.)) discard;
   float px=max(length(dFdx(vW)),length(dFdy(vW)));
   vec3 alb=uPal[m]; vec3 N=terrainN(vW.xz,2.1); float rough=noise(vW.xz*.011)*.6+noise(vW.xz*.0017)*.4; vec3 emit=vec3(0.); float road=0.;
   bool veg=(m>=1&&m<=6)||m==8||m==18||m==24||m==25;
