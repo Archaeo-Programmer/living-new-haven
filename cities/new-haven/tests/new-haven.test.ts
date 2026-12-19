@@ -10,7 +10,9 @@ import { event, serviceName, where } from '../adapters/civic/requests.ts';
 import { headline } from '../adapters/civic/news.ts';
 import { localistRaws } from '../adapters/culture/calendars.ts';
 import { select } from '../adapters/culture/_events.ts';
+import { matchVenue, VENUES } from '../adapters/culture/_venues.ts';
 import { groups } from '../adapters/roads/veo.ts';
+import { event as crash, road } from '../adapters/roads/crashes.ts';
 
 // What is true of New Haven in particular. The tests every city must pass are in tests/.
 
@@ -86,12 +88,36 @@ describe('events', () => {
   it('shows a long-running exhibition once', () => {
     const run = ev({ recurring: true, event_instances: ['18', '19', '20'].map((d, k) => ({ event_instance: { id: k, start: `2026-12-${d}T00:00:00-05:00`, all_day: true } })) });
     const out = select('yale-events', localistRaws([run]), { kind: 'university', requirePlace: true }, now);
-    expect(out.length).toBe(1); expect(out[0].kind).toBe('museum'); expect(out[0].place).toBe('Beinecke Library');
+    expect(out.length).toBe(1); expect(out[0].kind).toBe('museum'); expect(out[0].place).toBe('Beinecke Rare Book & Manuscript Library'); expect(out[0].lat).toBe(41.3116);
   });
   it('drops virtual events and events with no position', () => {
     const inst = [{ event_instance: { id: 9, start: '2026-12-18T16:00:00-05:00', all_day: false } }];
     expect(localistRaws([ev({ experience: 'virtual', event_instances: inst })]).length).toBe(0);
-    expect(select('yale-events', localistRaws([ev({ geo: {}, event_instances: inst })]), { kind: 'university', requirePlace: true }, now).length).toBe(0);
+    expect(select('yale-events', localistRaws([ev({ geo: {}, location_name: 'Room 101', event_instances: inst })]), { kind: 'university', requirePlace: true }, now).length).toBe(0);
+  });
+  it('places an event with no position at the venue its location names', () => {
+    const inst = [{ event_instance: { id: 9, start: '2026-12-18T16:00:00-05:00', all_day: false } }];
+    const out = select('yale-events', localistRaws([ev({ geo: {}, location_name: 'Harvey Cushing/John Hay Whitney Medical Library', event_instances: inst })]), { kind: 'university', requirePlace: true }, now);
+    expect(out.length).toBe(1); expect(out[0].lat).toBe(41.303); expect(out[0].props.venue).toBe('medical-library');
+  });
+});
+
+describe('venues', () => {
+  it('matches names and never guesses', () => {
+    expect(matchVenue("Toad’s Place, 300 York Street")?.key).toBe('toads-place');
+    expect(matchVenue('College Street Music Hall')?.key).toBe('college-street-music-hall');
+    expect(matchVenue('Woolsey Hall, by Cross Campus')?.key).toBe('woolsey-hall');
+    expect(matchVenue('M&T Bank Arena, Hamden')?.key).toBe('mt-bank-arena');
+    expect(matchVenue('A room somewhere on campus')).toBeUndefined();
+  });
+  it('needs the town to agree before trusting a street address', () => {
+    expect(matchVenue('165 Church Street')).toBeUndefined();
+    expect(matchVenue('165 Church Street, New Haven, CT')?.key).toBe('city-hall');
+    expect(matchVenue('165 Church St', 'West Haven')).toBeUndefined();
+  });
+  it('lists each venue once, inside the city bounds', () => {
+    expect(new Set(VENUES.map((v) => v.key)).size).toBe(VENUES.length);
+    for (const v of VENUES) expect(inBounds(v.lat, v.lon), v.key).toBe(true);
   });
 });
 
@@ -104,4 +130,13 @@ describe('shared scooters', () => {
     const g = out.find((e) => e.label === 'Veo: 2 scooters, 1 e-bike')!; expect(g).toBeTruthy(); expect(g.props.bikes).toBe(1);
     expect(JSON.stringify(out)).not.toMatch(/"a"|bike_id/);
   });
+});
+
+describe('crash records', () => {
+  it('rounds place and time and says only who was involved', () => {
+    const e = crash({ CrashID: 7, CrashDate: Date.parse('2026-12-15T21:21:00-05:00'), CrashTownName: 'West Haven', NameOfRoadway: '510 SAWMILL RD ', FirstHarmfulEvent: 'Pedestrian' }, { x: -72.975207, y: 41.268422 }, 0)!;
+    expect(e.title).toBe('Crash involving a pedestrian, Sawmill Rd'); expect(e.lat).toBe(41.268); expect(e.lon).toBe(-72.975);
+    expect(e.t).toBe(Date.parse('2026-12-15T21:00:00-05:00')); expect(JSON.stringify(e)).not.toMatch(/510|injur|fatal/i);
+  });
+  it('names a crossing by both roads', () => { expect(road('WHALLEY AVE')).toBe('Whalley Ave'); expect(road('I-95')).toBe('I-95'); expect(road('95-N')).toBe('I-95 northbound'); expect(road('15-S')).toBe('Route 15 southbound'); expect(road('1-N')).toBe('US 1 northbound'); });
 });

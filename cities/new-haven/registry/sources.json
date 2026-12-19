@@ -1225,5 +1225,53 @@
   },
   "limitations": "Dockless, so no stations. Vehicles are grouped into squares of about 110 m and shown as one point with a count; single vehicles, their ids and rental links are never published. Reserved and disabled vehicles are left out.",
   "adapter": "cities/new-haven/adapters/roads/veo.ts"
+ },
+ {
+  "id": "ct-crash-records",
+  "name": "Connecticut crash records",
+  "provider": "Connecticut Crash Data Repository (CTDOT and the University of Connecticut)",
+  "category": "crash",
+  "docs": "https://www.ctcrash.uconn.edu/",
+  "endpoint": "https://gis.cti.uconn.edu/arcgis/rest/services/Crash_Dashboards/ConnecticutCrash/FeatureServer/0",
+  "dataType": "ArcGIS feature service",
+  "coverage": "Police-reported crashes inside the map bounds; the ten days up to the newest report",
+  "auth": "none",
+  "pricing": "free",
+  "rateLimit": "not published; fetched once a day",
+  "updateFrequency": "daily, with reports arriving days to weeks after the crash",
+  "observedLatency": "newest report 3 days old",
+  "license": "not stated on the service (credit: CTDOT, UConn, CTSRC). Read the repository's terms before going public.",
+  "class": "historical",
+  "status": "integrated",
+  "tested": {
+   "at": "2026-12-18",
+   "result": "HTTP 200 by hand: 397 reports in 60 days inside the bounds, newest 16 December. Not yet run through the probe."
+  },
+  "limitations": "Coordinates rounded to about 100 m, times to the hour; who was involved (vehicle, pedestrian, cyclist) only. Severity, injuries, house numbers and the person and vehicle tables are never used. Recent weeks are incomplete: nearly all of the newest reports are injury crashes, so property-damage crashes seem to arrive later.",
+  "adapter": "cities/new-haven/adapters/roads/crashes.ts"
+ },
+ {
+  "id": "venues",
+  "name": "Curated venues",
+  "provider": "Living New Haven",
+  "category": "venues",
+  "docs": null,
+  "endpoint": null,
+  "dataType": "static list",
+  "coverage": "New Haven, with a few places in West Haven, Hamden, East Haven and North Haven",
+  "auth": "none",
+  "pricing": "free",
+  "rateLimit": "not applicable: nothing is fetched",
+  "updateFrequency": "manual",
+  "observedLatency": null,
+  "license": "© OpenStreetMap contributors (ODbL) for coordinates",
+  "class": "static",
+  "status": "integrated",
+  "tested": {
+   "at": "2026-12-18",
+   "result": "67 venues; each position read by name from the OpenStreetMap extract for Connecticut used by the bake"
+  },
+  "limitations": "A hand-made list, so it is incomplete and goes out of date: places not found by name in OpenStreetMap are left out. Capacities are given for six venues only, are approximate and were not verified. Long Wharf Theatre (no fixed stage since 2022) and the Criterion cinema (closed) are omitted. A point is the middle of the mapped building or park, not its entrance.",
+  "adapter": "cities/new-haven/adapters/culture/venues.ts"
  }
 ]

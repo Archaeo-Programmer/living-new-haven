@@ -74,7 +74,7 @@
     "credits": [
       "Map: © ", ["OpenStreetMap contributors", "https://www.openstreetmap.org/copyright"], " and Overture Maps Foundation. Terrain, bridge and building heights: Connecticut statewide LiDAR 2023, ", ["CT ECO", "https://cteco.uconn.edu/"], ". Roof shapes: Connecticut 3D buildings 2023, CT GIS Office. Transit: CTtransit, MTA Metro-North Railroad, CTrail and Amtrak. Amtrak train positions, when shown: ",
       ["Amtraker", "https://amtraker.com"], ". Aircraft: ", ["adsb.fi", "https://adsb.fi/"], " and ", ["adsb.lol", "https://adsb.lol/"], " (ODbL). Ships: ",
-      ["Open Waters", "https://openwaters.io/"], ". Weather and water: ", ["Open-Meteo", "https://open-meteo.com/"], " (CC BY 4.0) and NOAA. 311 requests: ", ["SeeClickFix", "https://seeclickfix.com/new-haven"], " (CC BY-NC-SA 3.0 US). Port calls: IMF PortWatch. Public art and city news: City of New Haven. Campus events: Yale University. Shared scooters and e-bikes: Veo. "
+      ["Open Waters", "https://openwaters.io/"], ". Weather and water: ", ["Open-Meteo", "https://open-meteo.com/"], " (CC BY 4.0) and NOAA. 311 requests: ", ["SeeClickFix", "https://seeclickfix.com/new-haven"], " (CC BY-NC-SA 3.0 US). Port calls: IMF PortWatch. Public art and city news: City of New Haven. Campus events: Yale University. Shared scooters and e-bikes: Veo. Crash records: Connecticut Crash Data Repository (CTDOT and UConn). "
     ],
     "standing": "An independent experiment. Not affiliated with or endorsed by any data provider. Not for navigation, safety or travel decisions."
   }
