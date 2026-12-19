@@ -5,42 +5,48 @@ turns them into triangles in the city's own metres, and works out where walls mu
 no second roof face shares). The result is written one file per map tile, $G/roofs/<tx>_<ty>.pkl, which tools/bake/bake.py
 reads if it is there and uses in place of a footprint pushed up to one height.
 
-Block 3 of the state's delivery covers New Haven and everything east of about 73.0 W; buildings west of that keep the
-heights measured from the surface raster. The download is 582 MB, once, into $G/b3d.
+The state delivered the buildings in blocks. Block 3 covers New Haven and everything east of about 73.0 W, block 2 the
+towns west of that. Each is a download of 500 to 600 MB, once, into $G/b3d.
 
 usage: fetch_roofs.py <geo folder>
 """
-import os, sys, math, pickle, time, zipfile, collections, urllib.request, warnings
+import os, sys, glob, math, pickle, time, zipfile, collections, urllib.request, warnings
 import numpy as np, shapely, pyogrio, mapbox_earcut as earcut
 from rasterio.warp import transform
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools', 'bake'))
 from geo import *
 
 G = sys.argv[1]; D = G + '/b3d'; OUT = G + '/roofs'; os.makedirs(D, exist_ok=True); os.makedirs(OUT, exist_ok=True)
-URL = 'https://cteco.uconn.edu/download/buildings/2023/CT_3D_Buildings_Block3_2023.zip'
-GDB = D + '/CT_3D_Buildings_Block3_2023/CT_3D_Buildings_Final_Delivery.gdb'
+URL = 'https://cteco.uconn.edu/download/buildings/2023/CT_3D_Buildings_Block%d_2023.zip'
+BLOCKS = (3, 2)  # the state delivered its buildings in blocks: 3 holds New Haven and east, 2 the towns west of about 73.0 W
 FT = 0.3048006096012192  # US survey foot
+CH = 4000  # buildings read at a time
 TOL = 0.15  # a roof outline point this close (m) to the line between its neighbours is dropped
 t0 = time.time()
 def log(*a): print('roofs:', *a, f'{time.time() - t0:.0f} s', flush=True)
 
-if not os.path.isdir(GDB):
-    z = D + '/block3.zip'
+def gdb_of(b):
+    """The unpacked file geodatabase of one block, downloading and unpacking it on first use."""
+    d = f'{D}/CT_3D_Buildings_Block{b}_2023'; found = glob.glob(d + '/**/*.gdb', recursive=True) or glob.glob(f'{D}/**/*Block{b}*/**/*.gdb', recursive=True)
+    if found: return found[0]
+    z = f'{D}/block{b}.zip'
     if not os.path.exists(z):
-        log('downloading the state 3D buildings, 582 MB')
-        req = urllib.request.Request(URL, headers={'User-Agent': 'open-data-client/1.0'})
+        log(f'downloading block {b} of the state 3D buildings, about 550 MB')
+        req = urllib.request.Request(URL % b, headers={'User-Agent': 'open-data-client/1.0'})
         with urllib.request.urlopen(req, timeout=120) as r, open(z + '.part', 'wb') as f:
             while True:
-                b = r.read(1 << 22)
-                if not b: break
-                f.write(b)
+                x = r.read(1 << 22)
+                if not x: break
+                f.write(x)
         os.replace(z + '.part', z)
     zipfile.ZipFile(z).extractall(D)
+    return (glob.glob(d + '/**/*.gdb', recursive=True) or glob.glob(f'{D}/**/*Block{b}*/**/*.gdb', recursive=True))[0]
 
 warnings.simplefilter('ignore')
 # the city's bounds in the file's own coordinates (Connecticut state plane, US survey feet)
 bx, by = transform('EPSG:4326', 'EPSG:6434', [W, E, W, E], [S, S, N, N]); bb = (min(bx), min(by), max(bx), max(by))
 tiles = collections.defaultdict(list); nb = nf = nt = nv_all = nw = 0
+seen = set()  # a building on the seam between two blocks may be in both
 
 def faces_of(geoms):
     """Every face of every building: (building index of each face, start of each face in the points, points as x, n, z in metres)."""
@@ -50,13 +56,17 @@ def faces_of(geoms):
     start = np.flatnonzero(np.r_[True, fi[1:] != fi[:-1]])
     return bi, start, np.column_stack([x, n, c[:, 2] * FT])
 
-for name, _ in pyogrio.list_layers(GDB):
+for GDB, name in [(g, name) for g in map(gdb_of, BLOCKS) for name, _ in pyogrio.list_layers(g)]:
     tb = pyogrio.read_info(GDB, layer=name)['total_bounds']
     if not (tb[0] < bb[2] and tb[2] > bb[0] and tb[1] < bb[3] and tb[3] > bb[1]): continue
-    geom = pyogrio.raw.read(GDB, layer=name, bbox=bb, columns=[])[2]
-    log(name, len(geom), 'buildings')
-    for a in range(0, len(geom), 4000):
-        gs = shapely.from_wkb(geom[a:a + 4000]); bi, start, P = faces_of(gs); end = np.r_[start[1:], len(P)]
+    # read in chunks and pick by position here: the spatial index of at least one layer (Block02_B3) is broken, and a
+    # read filtered by it returns almost nothing
+    total = pyogrio.read_info(GDB, layer=name)['features']; kept = 0
+    for a in range(0, total, CH):
+        gs = shapely.from_wkb(pyogrio.raw.read(GDB, layer=name, columns=[], skip_features=a, max_features=CH)[2]); b = shapely.bounds(gs)
+        gs = gs[(b[:, 0] < bb[2]) & (b[:, 2] > bb[0]) & (b[:, 1] < bb[3]) & (b[:, 3] > bb[1])]; kept += len(gs)
+        if not len(gs): continue
+        bi, start, P = faces_of(gs); end = np.r_[start[1:], len(P)]
         # one building's faces are a run of consecutive faces
         fb = np.flatnonzero(np.r_[True, bi[1:] != bi[:-1]]); fe = np.r_[fb[1:], len(bi)]
         for f0, f1 in zip(fb, fe):
@@ -98,6 +108,9 @@ for name, _ in pyogrio.list_layers(GDB):
             except Exception:
                 fp = shapely.convex_hull(shapely.multipoints(V[:, :2]))
             if fp.is_empty or fp.area < 6: continue
+            cx, cn = fp.centroid.coords[0]; key = (round(cx), round(cn), round(fp.area / 5))
+            if key in seen: continue
+            seen.add(key)
             V = V.copy(); V[:, 2] -= zb; Wl = walls
             # (footprint, roof points, roof triangles and open edges as indices into them, roof top); heights are above the building's own ground
             rec = (shapely.to_wkb(fp), V.astype('f4'), T.astype('u2' if len(V) < 65536 else 'u4'), Wl.astype('u2' if len(V) < 65536 else 'u4'), float(V[:, 2].max()))
@@ -106,10 +119,10 @@ for name, _ in pyogrio.list_layers(GDB):
             for tx in range(int((x0 - 150) // TILE), int((x1 + 150) // TILE) + 1):
                 for ty in range(int((n0 - 150) // TILE), int((n1 + 150) // TILE) + 1):
                     if TX0 <= tx <= TX1 and TY0 <= ty <= TY1: tiles[(tx, ty)].append(rec)
-        log(f'  {min(a + 4000, len(geom))} / {len(geom)}')
+    log(name, kept, 'of', total, 'buildings in the city')
 
 for f in os.listdir(OUT):
     if f.endswith('.pkl'): os.remove(OUT + '/' + f)
 for (tx, ty), recs in tiles.items(): pickle.dump(recs, open(f'{OUT}/{tx}_{ty}.pkl', 'wb'), protocol=4)
-open(OUT + '/v1', 'w').write('1')
+open(OUT + '/v2', 'w').write('1')
 log(f'{nb} buildings, {nf} roof faces, {nv_all} roof points, {nt} roof triangles, {nw} wall edges, in {len(tiles)} tiles')
