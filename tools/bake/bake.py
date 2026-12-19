@@ -978,6 +978,47 @@ LIGHTS = {k: np.array(v[:1200]) for k, v in LIGHTS.items()}
 # Canopy areas for organic tree synthesis in woods, parks & nature reserves 
 CANOPY_DENSITY = {'wood': 18.0, 'park': 28.0, 'reserve': 34.0, 'golf': 48.0, 'scrub': 42.0, 'cemetery': 38.0}
 
+def measured_roofs(tx, ty):
+    """Measured roof models for the buildings of one tile, if the city's recipe left any in <geo>/roofs/<tx>_<ty>.pkl
+    (see cities/new-haven/bake/fetch_roofs.py): each is (footprint as WKB, roof points, roof triangles, roof edges that need a
+    wall under them, roof top), in metres above the building's own ground. A model belongs to the footprint it overlaps most.
+    Returns ({footprint: its models}, the footprints to leave out because a neighbour's model already covers them,
+    models that no footprint claims and whose middle is in this tile)."""
+    f = f'{GEO}/roofs/{tx}_{ty}.pkl'
+    if not os.path.exists(f): return {}, set(), []
+    recs = pickle.load(open(f, 'rb'))
+    if not recs: return {}, set(), []
+    fps = shapely.from_wkb([r[0] for r in recs]); fa = shapely.area(fps)
+    cand = np.array([j for dx in (-1, 0, 1) for dy in (-1, 0, 1) for j in BYT.get((tx + dx, ty + dy), []) if BAREA[j] >= 12], dtype=int)
+    best, pairs = {}, []
+    if len(cand):
+        cg = bg[cand]; si, ci = STRtree(cg).query(fps, predicate='intersects')
+        with np.errstate(all='ignore'):
+            try: ov = shapely.area(shapely.intersection(fps[si], cg[ci]))
+            except Exception: ov = shapely.area(shapely.intersection(shapely.make_valid(fps[si]), shapely.make_valid(cg[ci])))
+        for m, c, o in zip(si.tolist(), ci.tolist(), ov.tolist()):
+            if o <= 0.5: continue
+            j = int(cand[c]); pairs.append((m, j, o))
+            if o > best.get(m, (0.0, -1))[0]: best[m] = (o, j)
+    by = collections.defaultdict(list)
+    for m, (o, j) in best.items():
+        if o > 0.3 * fa[m] or o > 0.5 * BAREA[j]: by[j].append(m)
+    cov = collections.Counter()
+    for m, j, o in pairs: cov[j] += o
+    use = {j: [recs[m] for m in ms] for j, ms in by.items() if cov[j] >= 0.5 * BAREA[j]}
+    drawn = {m for j, ms in by.items() if j in use for m in ms}; covd = collections.Counter()
+    for m, j, o in pairs:
+        if m in drawn: covd[j] += o
+    skip = {j for j, o in covd.items() if j not in use and o >= 0.6 * BAREA[j]}
+    x0, n0 = tx * TILE, ty * TILE; cen = shapely.get_coordinates(shapely.centroid(fps))
+    extra = [recs[m] for m in range(len(recs)) if best.get(m, (0.0, -1))[0] < 0.1 * fa[m] and fa[m] >= 20 and x0 <= cen[m, 0] < x0 + TILE and n0 <= cen[m, 1] < n0 + TILE]
+    return use, skip, extra
+def roof_mesh(V, T, Wl, z0, below=4.0):
+    """Triangles for one measured roof standing on ground z0: the roof itself, and a wall under each of its open edges
+    (Wl: pairs of roof points). A wall shares its top points with the roof and has one point at its foot under each."""
+    v = V.astype('f8'); v[:, 2] += z0; Wl = Wl.astype('i8'); u, inv = np.unique(Wl.reshape(-1), return_inverse=True); foot = v[u].copy(); foot[:, 2] = z0 - below
+    fa, fb = len(v) + inv.reshape(-1, 2)[:, 0], len(v) + inv.reshape(-1, 2)[:, 1]; a, b = Wl[:, 0], Wl[:, 1]
+    return np.vstack([v, foot]), np.concatenate([T.astype('i8').reshape(-1), np.column_stack([fa, fb, a, fb, b, a]).reshape(-1)])
 def building_tile(tx, ty):
     x0, n0 = tx * TILE, ty * TILE; ox, on = x0 + 500, n0 + 500; bx = box(x0, n0, x0 + TILE, n0 + TILE)
     B, M = BMesh(), BMesh(); names = {}; info = []; tall = []
@@ -998,6 +1039,11 @@ def building_tile(tx, ty):
         info.append([round((x_0 - ox) * 4), round((n_0 - on) * 4), round((x_1 - ox) * 4), round((n_1 - on) * 4), round(z0 * 4), round(top * 4), k])
 
     ks = BYT.get((tx, ty), [])
+    RUSE, RSKIP, REXTRA = measured_roofs(tx, ty)
+    for _, V_, T_, W_, top_ in REXTRA:  # a building the survey has and the footprints do not
+        x, n = float(V_[:, 0].mean()), float(V_[:, 1].mean()); z0 = float(height(V_[:, 0], V_[:, 1]).min()); r = rnd01(x, n); A_ = V_[T_.astype('i8')]
+        sty = STY[style(hood_at(x, n), top_, 0.5 * float(np.abs((A_[:, 1, 0] - A_[:, 0, 0]) * (A_[:, 2, 1] - A_[:, 0, 1]) - (A_[:, 1, 1] - A_[:, 0, 1]) * (A_[:, 2, 0] - A_[:, 0, 0])).sum()), '', '', r)]
+        v, t = roof_mesh(V_, T_, W_, z0); B.add(v, z0, sty, r, t, z0 + top_, ox, on); rec(float(V_[:, 0].min()), float(V_[:, 1].min()), float(V_[:, 0].max()), float(V_[:, 1].max()), z0, z0 + top_, '')
     for k in ks:
         hgt, fl, minh, rs, sub, cls, parts, name, _ = rows[k]; g = bg[k]; x, n = cent[k]
         if BAREA[k] < 12: continue
@@ -1035,6 +1081,15 @@ def building_tile(tx, ty):
         if zdk is False: continue
         if zdk is not None: h = float(np.clip(float(height(x, n)) + h - zdk, 3.0, 6.0))
         lm = landmark(nm)
+        if k in RSKIP and zdk is None: continue  # part of a building whose measured roof a neighbouring footprint carries
+        if k in RUSE and zdk is None and not minh:
+            # the surveyed roof, in place of the footprint pushed up to one height
+            c = shapely.get_coordinates(g); z0 = float(height(c[:, 0], c[:, 1]).min()); h = float(np.clip(max(q_[4] for q_ in RUSE[k]), 2.6, 250))
+            sty_name, tint = lm if lm else (style(hood, h, BAREA[k], bcls, sub or '', r), 0); sty = STY[sty_name]
+            rec(*g.bounds, z0, z0 + h, nm)
+            for q_ in RUSE[k]: v, t = roof_mesh(q_[1], q_[2], q_[3], z0); B.add(v, z0, sty, r, t, z0 + h, ox, on, tint)
+            for p in polys(g): emit_mid(p, z0, z0 + (h if sty else h * .9), sty, r, tint)
+            continue
         for p in polys(g):
             c = shapely.get_coordinates(p); z0 = float(height(c[:, 0], c[:, 1]).min()) if zdk is None else zdk; area = p.area
             sty_name, tint = lm if lm else (style(hood, h, area, bcls, sub or '', r), 0)
