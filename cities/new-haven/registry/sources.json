@@ -1369,5 +1369,29 @@
   },
   "limitations": "Schedule only: no live score, and a result appears only after the school posts it. A game is placed on the map only where its location names a listed venue; others show in the list without a position. Neutral-site games marked \"vs\" are dropped unless played in a local town. Read the school's terms before going public.",
   "adapter": "cities/new-haven/adapters/culture/sports.ts"
+ },
+ {
+  "id": "cso-new-haven",
+  "name": "Combined sewer overflow points",
+  "provider": "CT DEEP, with totals reported by the Greater New Haven WPCA",
+  "category": "water",
+  "docs": "https://portal.ct.gov/deep/municipal-wastewater/ct-sewage-right-to-know",
+  "endpoint": "https://services1.arcgis.com/FjPcSmEFuDYlIdKC/arcgis/rest/services/CSO_and_CSO_Groups/FeatureServer/0",
+  "dataType": "ArcGIS feature service, with yearly totals typed in by hand",
+  "coverage": "Greater New Haven: West River, Mill River, Quinnipiac River and New Haven Harbor",
+  "auth": "none",
+  "pricing": "free",
+  "rateLimit": "undocumented; one request a day",
+  "updateFrequency": "daily for the points; the totals once a year by hand",
+  "observedLatency": null,
+  "license": "not stated; the layer credits CT DEEP",
+  "class": "static",
+  "status": "integrated",
+  "tested": {
+   "at": "2026-12-20",
+   "result": "one query returned the four Greater New Haven points; the 2025 totals were read from the state's yearly spreadsheet and sum to its figure of 13,853,000 gallons. Not yet run through the probe."
+  },
+  "limitations": "Not live: the state's live overflow map has no documented interface. Each point stands for all outfalls into one water body, not a single pipe. Totals are for 2025, in events and cubic metres converted from gallons, and must be retyped each year. Shown in the Weather & environment sensors layer although it is not a sensor. Read the state's terms before going public.",
+  "adapter": "cities/new-haven/adapters/env/sewer.ts"
  }
 ]

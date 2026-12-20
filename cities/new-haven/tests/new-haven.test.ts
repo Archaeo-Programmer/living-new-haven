@@ -14,6 +14,7 @@ import { matchVenue, VENUES } from '../adapters/culture/_venues.ts';
 import { games } from '../adapters/culture/sports.ts';
 import { groups } from '../adapters/roads/veo.ts';
 import { event as crash, road } from '../adapters/roads/crashes.ts';
+import { outfall, TOTALS } from '../adapters/env/sewer.ts';
 
 // What is true of New Haven in particular. The tests every city must pass are in tests/.
 
@@ -156,5 +157,19 @@ describe('college sports', () => {
   it('lists a home game at an unlisted ground without a position, and reads a posted result', () => {
     const out = games('unh', [g("[W] University of New Haven Women's Soccer vs FDU", 'West Haven, Conn., Kathy Zolad Stadium', { description: 'W 2-1', start: now - 3 * 3600e3, end: now - 3600e3 })], now);
     expect(out.length).toBe(1); expect(out[0].lat).toBeUndefined(); expect(out[0].place).toBe('Kathy Zolad Stadium'); expect(out[0].props.score).toBe('2-1'); expect(out[0].props.state).toBe('final');
+  });
+});
+
+describe('sewer overflow points', () => {
+  const a = { FACILITY: 'Greater New Haven', OUTFALL_LOCATION: 'Mitchell Drive east of Nicoll Street', RECEIVING_WATER: 'Mill River', LATITUDE: 41.3227, LONGITUDE: -72.9061 };
+  it('labels last year\'s totals as last year\'s, in metric', () => {
+    const e = outfall(a, 0)!, p = e.props as any;
+    expect(e.basis).toBe('historical'); expect(e.id).toBe('cso-new-haven:mill-river'); expect(p.status).toContain('not a live reading');
+    expect(p.readings).toEqual([{ name: 'Overflows in 2025', value: 12, unit: 'events' }, { name: 'Released in 2025', value: 7200, unit: 'm³' }]);
+    expect(Object.values(TOTALS).reduce((s, v) => s + v[1], 0)).toBe(13_853_000);
+  });
+  it('drops a point outside the map and gives no numbers for a water it has no totals for', () => {
+    expect(outfall({ ...a, LATITUDE: 41.76, LONGITUDE: -72.67 }, 0)).toBeNull();
+    expect((outfall({ ...a, RECEIVING_WATER: 'Farm River' }, 0)!.props as any).readings).toEqual([]);
   });
 });
