@@ -29,6 +29,10 @@ void main(){
   else { wall=pick(vec3(.56,.55,.53),vec3(.64,.60,.55),vec3(.40,.38,.37),vec3(.58,.40,.31),r); roof=vec3(.52,.51,.49); fh=3.4; ww=2.1; wf=.6; wfh=.62; glass=.35; }
   if(tint==2){ wall=vec3(.13,.21,.30); fh=3.8; ww=1.5; wf=.97; wfh=.9; glass=1.; }
   if(tint==9){ wall=vec3(.84,.84,.82); roof=vec3(.80,.80,.78); }
+  ${'' /* 32 and up: the roof's own colour from a photograph taken from above: brightness in 14 steps and one of sixteen colour leans (the same list as ROOF_LEAN in the bake) */}
+  if(tint>=32){ int k=tint-32, c=k-(k/16)*16; float Y=.10+.058*float(k/16);
+    vec2 l=c<8?(c<4?(c<2?(c==0?vec2(0.):vec2(-.03,.025)):(c==2?vec2(-.06,.05):vec2(-.09,.08))):(c<6?(c==4?vec2(-.08,.14):vec2(-.10,.04)):(c==6?vec2(.03,-.025):vec2(.06,-.05)))):(c<12?(c<10?(c==8?vec2(.10,-.08):vec2(-.02,-.04)):(c==10?vec2(0.,-.10):vec2(-.07,-.01))):(c<14?(c==12?vec2(0.,.05):vec2(-.03,0.)):(c==14?vec2(.03,0.):vec2(-.10,.20))));
+    float R=Y+l.y, Bl=Y+l.x; roof=clamp(vec3(R,(Y-.299*R-.114*Bl)/.587,Bl),.03,.95); }
   wall=mix(vec3(dot(wall,vec3(.333))),wall,.92); wall*=.92+.18*r3;
   float up=N.y, spec=0.; vec3 alb; vec3 emit=vec3(0.); float ao=1.;
   if(up>.32){ alb=roof*(.9+.2*r3); float pitched=1.-smoothstep(.93,.985,up); alb*=.94+.1*noise(vP.xz*.07+r);

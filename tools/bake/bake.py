@@ -53,6 +53,29 @@ dtm = np.load(GEO + '/ras/dtm10f.npy'); H10, W10 = dtm.shape; N_END = (TY1 + 1) 
 # decimetres on a 2 m grid over the whole frame, row 0 at the north edge, 65535 where unknown.
 DTM10 = dtm.copy()
 HAG = np.load(GEO + '/ras/hag2.npy', mmap_mode='r') if os.path.exists(GEO + '/ras/hag2.npy') else None
+# The state's or city's own photograph from above, where a recipe has fetched it: ras/ortho2.npy, red green blue on the
+# same 2 m grid as the heights. A building's roof then takes the colour it has in the photograph.
+ORTHO = np.load(GEO + '/ras/ortho2.npy', mmap_mode='r') if HAG is not None and os.path.exists(GEO + '/ras/ortho2.npy') else None
+if ORTHO is not None and ORTHO.shape[:2] != HAG.shape: ORTHO = None
+def roof_code(g, h):
+    """The roof colour of a footprint as one byte, 32 to 255, or 0 where there is no photograph of it. The colour is the
+    middle value of the photograph's pixels that are on the building and stand at roof height, so lawns, drives and
+    most overhanging trees are left out. Brightness in 14 steps and one of sixteen colour leans (ROOF_LEAN)."""
+    if ORTHO is None: return 0
+    x0, n0, x1, n1 = g.bounds; c0, c1 = max(0, int((x0 - GX0) // 2)), min(HAG.shape[1], int((x1 - GX0) // 2) + 1); r0, r1 = max(0, int((N_END - n1) // 2)), min(HAG.shape[0], int((N_END - n0) // 2) + 1)
+    if c1 <= c0 or r1 <= r0: return 0
+    xx, nn = np.meshgrid(GX0 + (np.arange(c0, c1) + .5) * 2, N_END - (np.arange(r0, r1) + .5) * 2); hg = np.asarray(HAG[r0:r1, c0:c1]).astype('f4') / 10
+    inside = shapely.contains_xy(g, xx, nn); m = inside & (hg > max(2.0, h * .5)) & (hg < h + 4.0)
+    if m.sum() < 3: m = inside
+    px = np.asarray(ORTHO[r0:r1, c0:c1])[m].astype('f4') / 255
+    px = px[px.max(axis=1) > .02]
+    if len(px) < 2: return 0
+    R, Gc, Bc = np.median(px, axis=0); Y = .299 * R + .587 * Gc + .114 * Bc
+    yi = int(np.clip(round((Y - .10) / .058), 0, 13)); d = ROOF_LEAN - np.array([(Bc - Y) * .8, (R - Y) * .8])
+    return 32 + yi * 16 + int(np.argmin((d * d).sum(axis=1)))
+# the sixteen leans a roof colour can have, as (blue minus brightness, red minus brightness); the building shader holds the same list
+ROOF_LEAN = np.array([(0, 0), (-.03, .025), (-.06, .05), (-.09, .08), (-.08, .14), (-.10, .04), (.03, -.025), (.06, -.05), (.10, -.08), (-.02, -.04), (0, -.10), (-.07, -.01), (0, .05), (-.03, 0), (.03, 0), (-.10, .20)])
+
 def top(x, n):
     """The highest surface the LiDAR saw at each point, as a height. NaN where unknown."""
     x, n = np.atleast_1d(np.asarray(x, float)), np.atleast_1d(np.asarray(n, float))
@@ -1192,14 +1215,14 @@ def building_tile(tx, ty):
         if k in RUSE and zdk is None and not minh:
             # the surveyed roof, in place of the footprint pushed up to one height
             c = shapely.get_coordinates(g); z0 = float(height(c[:, 0], c[:, 1]).min()); h = float(np.clip(max(q_[4] for q_ in RUSE[k]), 2.6, 250))
-            sty_name, tint = lm if lm else (style(hood, h, BAREA[k], bcls, sub or '', r, *parcel(x, n)), 0); sty = STY[sty_name]
+            sty_name, tint = lm if lm else (style(hood, h, BAREA[k], bcls, sub or '', r, *parcel(x, n)), 0); sty = STY[sty_name]; tb = tint or roof_code(g, h)
             rec(*g.bounds, z0, z0 + h, nm)
-            for q_ in RUSE[k]: v, t = roof_mesh(q_[1], q_[2], q_[3], z0); B.add(v, z0, sty, r, t, z0 + h, ox, on, tint)
-            for p in polys(g): emit_mid(p, z0, z0 + (h if sty else h * .9), sty, r, tint)
+            for q_ in RUSE[k]: v, t = roof_mesh(q_[1], q_[2], q_[3], z0); B.add(v, z0, sty, r, t, z0 + h, ox, on, tb)
+            for p in polys(g): emit_mid(p, z0, z0 + (h if sty else h * .9), sty, r, tb)
             continue
         for p in polys(g):
             c = shapely.get_coordinates(p); z0 = float(height(c[:, 0], c[:, 1]).min()) if zdk is None else zdk; area = p.area
-            sty_name, tint = lm if lm else (style(hood, h, area, bcls, sub or '', r, *parcel(x, n)), 0)
+            sty_name, tint = lm if lm else (style(hood, h, area, bcls, sub or '', r, *parcel(x, n)), 0); tb = tint or roof_code(p, h)
             sty = STY[sty_name]; o = obb(p)
             if o is None: continue
             rec(*p.bounds, z0, z0 + h, nm)
@@ -1210,12 +1233,12 @@ def building_tile(tx, ty):
                 if area / o[3] > 0.82: v, t = gable(o[0], z0, z0 + h - rise, z0 + h, hip)
                 else:
                     v, t = extrude(ps if ps.geom_type == 'Polygon' and ps.is_valid else p, z0, z0 + h - rise); v1, t1 = gable(o[0] * .86 + o[0].mean(0) * .14, z0, z0 + h - rise - .1, z0 + h, hip, 0); t = np.concatenate([t, t1 + len(v)]); v = np.concatenate([v, v1])
-                B.add(v, z0, sty, r, t, z0 + h, ox, on, tint)
+                B.add(v, z0, sty, r, t, z0 + h, ox, on, tb)
             else:
                 ps = p.simplify(0.35)
                 if ps.geom_type != 'Polygon' or not ps.is_valid: ps = p
-                v, t = extrude(ps, z0, z0 + h); B.add(v, z0, sty, r, t, z0 + h, ox, on, tint)
-            emit_mid(p, z0, z0 + (h if sty else h * .9), sty, r, tint)
+                v, t = extrude(ps, z0, z0 + h); B.add(v, z0, sty, r, t, z0 + h, ox, on, tb)
+            emit_mid(p, z0, z0 + (h if sty else h * .9), sty, r, tb)
 
     out = None
     if B.n:
