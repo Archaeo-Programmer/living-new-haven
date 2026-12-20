@@ -25,4 +25,10 @@ if [ ! -s "$G/ras/ntl.npy" ]; then
   "$V/bin/python" -c 'import xarray, zarr, obstore' 2>/dev/null || uv pip install -q --python "$V/bin/python" "xarray>=2025.1" "zarr>=3" obstore
   "$V/bin/python" cities/new-haven/bake/fetch_ntl.py "$G" || { rm -f "$G/ras/ntl.npy" "$G/ras/ntl.json"; echo "night lights: not fetched this time; the bake carries on without them"; }
 fi
+# year built and use of each lot from the state's parcel layer (CC0; 65 MB read once, about 6 minutes, 20 MB kept) steer
+# which wall material a building gets. Without it the bake picks materials by height and size alone, as before.
+if [ ! -s "$G/misc/parcels.pkl" ]; then
+  mkdir -p "$G/misc"
+  "$V/bin/python" cities/new-haven/bake/fetch_parcels.py "$G" || { rm -f "$G/misc/parcels.pkl" "$G/misc/parcels.pkl.part"; echo "parcels: not fetched this time; the bake carries on without them"; }
+fi
 exec sh tools/bake/world.sh
