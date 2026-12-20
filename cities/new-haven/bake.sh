@@ -19,4 +19,10 @@ if [ ! -s "$G/roofs/v2" ]; then
   "$V/bin/python" -c 'import pyogrio' 2>/dev/null || uv pip install -q --python "$V/bin/python" pyogrio
   "$V/bin/python" cities/new-haven/bake/fetch_roofs.py "$G" || { rm -rf "$G/roofs"; echo "roofs: not built this time; the bake carries on without them"; }
 fi
+# night-time brightness (about 20 KB kept, read once from a public store) tells the bake which streets are lit, so lamps
+# are put where the city really glows. Without it the bake lights town-centre streets by rule, as before.
+if [ ! -s "$G/ras/ntl.npy" ]; then
+  "$V/bin/python" -c 'import xarray, zarr, obstore' 2>/dev/null || uv pip install -q --python "$V/bin/python" "xarray>=2025.1" "zarr>=3" obstore
+  "$V/bin/python" cities/new-haven/bake/fetch_ntl.py "$G" || { rm -f "$G/ras/ntl.npy" "$G/ras/ntl.json"; echo "night lights: not fetched this time; the bake carries on without them"; }
+fi
 exec sh tools/bake/world.sh
