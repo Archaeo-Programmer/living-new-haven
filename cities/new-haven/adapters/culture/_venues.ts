@@ -1,21 +1,26 @@
 /** Curated venues, adapted from Boston's list (cities/boston/adapters/culture/_venues.ts). Each point is the position of the place of
  *  that name in the OpenStreetMap extract for Connecticut (© OpenStreetMap contributors, ODbL), read on 2026-12-18; a place that could
  *  not be found there by name is left out. Capacities are approximate published figures, given only for the six best known and not re-verified.
+ *  "Hazell Center" is taken to be the building that holds Charger Gymnasium; that is from memory, not from the map.
  *  Absent on purpose: Long Wharf Theatre (left its Sargent Drive building in 2022 and has no fixed stage) and the Criterion cinema (closed).
  *  Columns: key, name, kind, capacity (0 = not applicable/unknown), lat, lon, name aliases, street address, town initial. */
 type Row = [string, string, string, number, number, number, string, string, string];
 const ROWS: Row[] = [
   ['yale-bowl', 'Yale Bowl', 'stadium', 61446, 41.31323, -72.96049, 'yale bowl', '', 'N'],
   ['reese-stadium', 'Reese Stadium', 'stadium', 0, 41.31168, -72.96215, 'reese stadium', '', 'N'],
-  ['yale-field', 'Yale Field', 'stadium', 0, 41.30928, -72.95926, 'yale field|bush field', '', 'W'],
+  ['yale-field', 'Yale Field', 'stadium', 0, 41.30928, -72.95926, 'yale field|bush field|bush \'48 field', '', 'W'],
   ['westville-music-bowl', 'Westville Music Bowl', 'amphitheater', 0, 41.31184, -72.95740, 'westville music bowl|connecticut tennis center', '', 'N'],
   ['ingalls-rink', 'Ingalls Rink', 'arena', 3500, 41.31680, -72.92501, 'ingalls rink|ingalls ice rink', '73 sachem st', 'N'],
-  ['payne-whitney', 'Payne Whitney Gymnasium', 'arena', 0, 41.31372, -72.93102, 'payne whitney|lee amphitheater', '70 tower parkway', 'N'],
+  ['payne-whitney', 'Payne Whitney Gymnasium', 'arena', 0, 41.31372, -72.93102, 'payne whitney|lee amphitheater|brady squash center|kiphuth exhibition pool', '70 tower parkway', 'N'],
+  ['dewitt-stadium', 'DeWitt Family Stadium', 'stadium', 0, 41.31269, -72.96854, 'dewitt family stadium|dewitt family field', '', 'N'],
+  ['cullman-heyman', 'Cullman-Heyman Tennis Center', 'arena', 0, 41.31024, -72.96206, 'cullman-heyman tennis center', '', 'N'],
+  ['coxe-cage', 'Coxe Cage', 'arena', 0, 41.31104, -72.96196, 'coxe cage', '', 'N'],
+  ['pelz-gym', 'Pelz Gymnasium', 'arena', 0, 41.33506, -72.94395, 'pelz gymnasium|pelz gym', '', 'N'],
   ['bowen-field', 'Bowen Field', 'stadium', 0, 41.32608, -72.93991, 'bowen field', '', 'N'],
   ['jess-dow-field', 'Jess Dow Field', 'stadium', 0, 41.33655, -72.94997, 'jess dow field', '', 'N'],
   ['moore-field-house', 'Moore Field House', 'arena', 0, 41.33544, -72.95142, 'moore field house', '125 wintergreen ave', 'N'],
   ['dellacamera-stadium', 'DellaCamera Stadium', 'stadium', 0, 41.29585, -72.96731, 'dellacamera stadium', '', 'W'],
-  ['charger-gym', 'Charger Gymnasium', 'arena', 0, 41.29676, -72.96344, 'charger gymnasium|charger gym', '', 'W'],
+  ['charger-gym', 'Charger Gymnasium', 'arena', 0, 41.29676, -72.96344, 'charger gymnasium|charger gym|hazell center', '', 'W'],
   ['mt-bank-arena', 'M&T Bank Arena', 'arena', 0, 41.41386, -72.91119, 'm&t bank arena|people\'s united center|td bank sports center', '', 'H'],
   ['woolsey-hall', 'Woolsey Hall', 'concert hall', 2650, 41.31126, -72.92614, 'woolsey hall', '', 'N'],
   ['sprague-hall', 'Sprague Memorial Hall', 'concert hall', 0, 41.31074, -72.92660, 'sprague memorial hall|sprague hall|morse recital hall', '470 college st', 'N'],

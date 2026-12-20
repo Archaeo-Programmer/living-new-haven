@@ -11,6 +11,7 @@ import { headline } from '../adapters/civic/news.ts';
 import { localistRaws } from '../adapters/culture/calendars.ts';
 import { select } from '../adapters/culture/_events.ts';
 import { matchVenue, VENUES } from '../adapters/culture/_venues.ts';
+import { games } from '../adapters/culture/sports.ts';
 import { groups } from '../adapters/roads/veo.ts';
 import { event as crash, road } from '../adapters/roads/crashes.ts';
 
@@ -139,4 +140,21 @@ describe('crash records', () => {
     expect(e.t).toBe(Date.parse('2026-12-15T21:00:00-05:00')); expect(JSON.stringify(e)).not.toMatch(/510|injur|fatal/i);
   });
   it('names a crossing by both roads', () => { expect(road('WHALLEY AVE')).toBe('Whalley Ave'); expect(road('I-95')).toBe('I-95'); expect(road('95-N')).toBe('I-95 northbound'); expect(road('15-S')).toBe('Route 15 southbound'); expect(road('1-N')).toBe('US 1 northbound'); });
+});
+
+describe('college sports', () => {
+  const now = Date.parse('2026-12-19T12:00:00-05:00'), start = now + 2 * 86400e3;
+  const g = (summary: string, location: string, o: object = {}) => ({ summary, description: '', location, url: '', uid: 'vcal_1-x.com' + summary.length, start, end: start + 2 * 3600e3, ...o });
+  it('keeps home games and places them at a listed venue', () => {
+    const out = games('yale', [g("Yale University Men's Ice Hockey vs Harvard - Rivalry Game", 'New Haven, Conn., Ingalls Rink')], now);
+    expect(out.length).toBe(1); expect(out[0].title).toBe('Yale men’s ice hockey vs Harvard'); expect(out[0].props.venue).toBe('ingalls-rink'); expect(out[0].lat).toBe(41.3168); expect(out[0].detail).toBe('Rivalry Game');
+  });
+  it('drops away games, neutral sites and games outside the window', () => {
+    expect(games('yale', [g("Yale University Men's Ice Hockey at Union College", 'Schenectady, N.Y.'), g("Yale University Women's Volleyball vs Harvard University", 'Ithaca, N.Y.'),
+      g("Yale University Football vs Brown", 'New Haven, Conn., Yale Bowl', { start: now + 30 * 86400e3 })], now).length).toBe(0);
+  });
+  it('lists a home game at an unlisted ground without a position, and reads a posted result', () => {
+    const out = games('unh', [g("[W] University of New Haven Women's Soccer vs FDU", 'West Haven, Conn., Kathy Zolad Stadium', { description: 'W 2-1', start: now - 3 * 3600e3, end: now - 3600e3 })], now);
+    expect(out.length).toBe(1); expect(out[0].lat).toBeUndefined(); expect(out[0].place).toBe('Kathy Zolad Stadium'); expect(out[0].props.score).toBe('2-1'); expect(out[0].props.state).toBe('final');
+  });
 });

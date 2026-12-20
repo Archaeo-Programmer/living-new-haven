@@ -1269,9 +1269,105 @@
   "status": "integrated",
   "tested": {
    "at": "2026-12-18",
-   "result": "67 venues; each position read by name from the OpenStreetMap extract for Connecticut used by the bake"
+   "result": "71 venues; each position read by name from the OpenStreetMap extract for Connecticut used by the bake"
   },
   "limitations": "A hand-made list, so it is incomplete and goes out of date: places not found by name in OpenStreetMap are left out. Capacities are given for six venues only, are approximate and were not verified. Long Wharf Theatre (no fixed stage since 2022) and the Criterion cinema (closed) are omitted. A point is the middle of the mapped building or park, not its entrance.",
   "adapter": "cities/new-haven/adapters/culture/venues.ts"
+ },
+ {
+  "id": "sports-yale",
+  "name": "Yale athletics calendar",
+  "provider": "Yale athletics (SIDEARM Sports)",
+  "category": "sports",
+  "docs": "https://yalebulldogs.com/calendar",
+  "endpoint": "https://yalebulldogs.com/calendar.ashx/calendar.ics",
+  "dataType": "iCalendar",
+  "coverage": "Home games in New Haven, West Haven and Hamden",
+  "auth": "none",
+  "pricing": "free",
+  "rateLimit": "not published; polled every 3 hours",
+  "updateFrequency": "as the school edits its schedule",
+  "observedLatency": null,
+  "license": "not stated; a public calendar subscription feed",
+  "class": "scheduled",
+  "status": "integrated",
+  "tested": {
+   "at": "2026-12-19",
+   "result": "feed fetched once and parsed from the saved copy; not yet probed live"
+  },
+  "limitations": "Schedule only: no live score, and a result appears only after the school posts it. A game is placed on the map only where its location names a listed venue; others show in the list without a position. Neutral-site games marked \"vs\" are dropped unless played in a local town. Read the school's terms before going public.",
+  "adapter": "cities/new-haven/adapters/culture/sports.ts"
+ },
+ {
+  "id": "sports-scsu",
+  "name": "Southern Connecticut State athletics calendar",
+  "provider": "Southern Connecticut State athletics (SIDEARM Sports)",
+  "category": "sports",
+  "docs": "https://scsuowls.com/calendar",
+  "endpoint": "https://scsuowls.com/calendar.ashx/calendar.ics",
+  "dataType": "iCalendar",
+  "coverage": "Home games in New Haven, West Haven and Hamden",
+  "auth": "none",
+  "pricing": "free",
+  "rateLimit": "not published; polled every 3 hours",
+  "updateFrequency": "as the school edits its schedule",
+  "observedLatency": null,
+  "license": "not stated; a public calendar subscription feed",
+  "class": "scheduled",
+  "status": "integrated",
+  "tested": {
+   "at": "2026-12-19",
+   "result": "feed fetched once and parsed from the saved copy; not yet probed live"
+  },
+  "limitations": "Schedule only: no live score, and a result appears only after the school posts it. A game is placed on the map only where its location names a listed venue; others show in the list without a position. Neutral-site games marked \"vs\" are dropped unless played in a local town. Read the school's terms before going public.",
+  "adapter": "cities/new-haven/adapters/culture/sports.ts"
+ },
+ {
+  "id": "sports-unh",
+  "name": "University of New Haven athletics calendar",
+  "provider": "University of New Haven athletics (SIDEARM Sports)",
+  "category": "sports",
+  "docs": "https://newhavenchargers.com/calendar",
+  "endpoint": "https://newhavenchargers.com/calendar.ashx/calendar.ics",
+  "dataType": "iCalendar",
+  "coverage": "Home games in New Haven, West Haven and Hamden",
+  "auth": "none",
+  "pricing": "free",
+  "rateLimit": "not published; polled every 3 hours",
+  "updateFrequency": "as the school edits its schedule",
+  "observedLatency": null,
+  "license": "not stated; a public calendar subscription feed",
+  "class": "scheduled",
+  "status": "integrated",
+  "tested": {
+   "at": "2026-12-19",
+   "result": "feed fetched once and parsed from the saved copy; not yet probed live"
+  },
+  "limitations": "Schedule only: no live score, and a result appears only after the school posts it. A game is placed on the map only where its location names a listed venue; others show in the list without a position. Neutral-site games marked \"vs\" are dropped unless played in a local town. Read the school's terms before going public.",
+  "adapter": "cities/new-haven/adapters/culture/sports.ts"
+ },
+ {
+  "id": "sports-quinnipiac",
+  "name": "Quinnipiac athletics calendar",
+  "provider": "Quinnipiac athletics (SIDEARM Sports)",
+  "category": "sports",
+  "docs": "https://gobobcats.com/calendar",
+  "endpoint": "https://gobobcats.com/calendar.ashx/calendar.ics",
+  "dataType": "iCalendar",
+  "coverage": "Home games in New Haven, West Haven and Hamden",
+  "auth": "none",
+  "pricing": "free",
+  "rateLimit": "not published; polled every 3 hours",
+  "updateFrequency": "as the school edits its schedule",
+  "observedLatency": null,
+  "license": "not stated; a public calendar subscription feed",
+  "class": "scheduled",
+  "status": "integrated",
+  "tested": {
+   "at": "2026-12-19",
+   "result": "feed fetched once and parsed from the saved copy; not yet probed live"
+  },
+  "limitations": "Schedule only: no live score, and a result appears only after the school posts it. A game is placed on the map only where its location names a listed venue; others show in the list without a position. Neutral-site games marked \"vs\" are dropped unless played in a local town. Read the school's terms before going public.",
+  "adapter": "cities/new-haven/adapters/culture/sports.ts"
  }
 ]
