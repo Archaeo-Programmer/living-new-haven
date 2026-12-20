@@ -4,7 +4,7 @@ import { groundMaterial } from './ground.ts';
 import { buildingMaterial, depthMaterial } from './buildings.ts';
 import { waterMaterial, shore } from './water.ts';
 import { decodeHeight, type Sections } from './codec.ts';
-import { lampMaterial, treeDepth, treeGeometry, treeMaterial, treeUniforms } from './trees.ts';
+import { lampMaterial, lampPostGeometry, lampPostMaterial, treeDepth, treeGeometry, treeMaterial, treeUniforms } from './trees.ts';
 
 export interface CityMeta {
   lat0: number; lon0: number; tile: number; cell: number; gx0: number; gn0: number; gw: number; gh: number; built: string; v?: string;
@@ -15,6 +15,8 @@ interface Tile { key: string; kind: string; tx: number; ty: number; cx: number; 
 
 /** normalized int16 -> metres */
 const SC = 32767 / 16;
+/** one lamp post, repeated for every lamp; and how far away (m) a tile's posts are still drawn */
+const LAMP_POST = lampPostGeometry(), LAMP_POSTS = 1300;
 /** Free the CPU copy once the GPU has it; a lost context reloads the page. */
 function once<T extends THREE.BufferAttribute>(a: T): T { a.onUpload(function (this: any) { this.array = null; } as any); return a; }
 function geom(p: Int16Array, a: Uint8Array, i: Uint16Array | Uint32Array, r: number): THREE.BufferGeometry {
@@ -100,6 +102,9 @@ export class City {
         const o = new THREE.Mesh(g, treeMaterial); o.position.set(t.cx, 0, t.cz); o.renderOrder = 8; o.visible = false; o.matrixAutoUpdate = false; o.updateMatrix(); o.userData.cast = true; o.userData.depth = treeDepth; o.userData.n = s.t.length / 4; this.group.add(o); t.objs.push(o); o.updateMatrixWorld(true);
       }
       if (s.l) {
+        // the lamp posts themselves, seen from close by in daylight as well as at night
+        const pg = new THREE.InstancedBufferGeometry(); pg.setAttribute('position', LAMP_POST.getAttribute('position')); pg.setAttribute('normal', LAMP_POST.getAttribute('normal')); pg.setAttribute('inst', once(new THREE.InstancedBufferAttribute(s.l.slice(), 4, true))); pg.instanceCount = s.l.length / 4; pg.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 20, 0), R);
+        const po = new THREE.Mesh(pg, lampPostMaterial); po.position.set(t.cx, 0, t.cz); po.renderOrder = 8; po.visible = false; po.matrixAutoUpdate = false; po.updateMatrix(); po.userData.post = true; this.group.add(po); t.objs.push(po); po.updateMatrixWorld(true);
         const g = new THREE.BufferGeometry(); g.setAttribute('position', once(new THREE.BufferAttribute(s.l, 4, true))); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 20 / SC, 0), R / SC);
         const o = new THREE.Points(g, lampMaterial); o.position.set(t.cx, 0, t.cz); o.scale.setScalar(SC); o.renderOrder = 30; o.visible = false; o.matrixAutoUpdate = false; o.updateMatrix(); o.userData.lamp = true; this.group.add(o); t.objs.push(o); o.updateMatrixWorld(true);
       }
@@ -149,7 +154,7 @@ export class City {
       if (b && b.state === 2) shown = b; else { this.want(m, pri + 20); if (m && m.state === 2) shown = m; else if (full === false) { const b2 = this.tiles.get(`b${tx}_${ty}`); if (b2?.state === 2) shown = b2; } if (vis && (full ? b : m && !shown)) miss++; }
       if (shown) { shown.used = this.frame; bmask.set(pk, (bmask.get(pk) ?? 0) + bit); for (const o of shown.objs) { o.visible = vis; this.casters.push(o); } }
       const gt = this.tiles.get(`g${tx}_${ty}`); if (gt?.state === 2 && d < NEAR_G) for (const o of gt.objs) if (o.userData.cast) this.casters.push(o);
-      if (d < TREE && this.showTrees) { const t = this.get('t', tx, ty); this.want(t, pri + 400); if (t?.state === 2) for (const o of t.objs) { if (o.userData.lamp) { o.visible = vis && U.uLamps.value > 0.02; if (U.uLamps.value > 0.02) this.lights.push(o); } else { o.visible = vis; const g = (o as THREE.Mesh).geometry as THREE.InstancedBufferGeometry, src = this.treeGeo[d < TREE1 ? 0 : 1].getAttribute('position'); if (g.getAttribute('position') !== src) g.setAttribute('position', src); const k = Math.min(1, Math.max(0.22, 1.25 - d / TREE)); g.instanceCount = Math.round(o.userData.n * k * (0.4 + 0.6 * Math.min(1, q))); if (d < TREE * 0.6) this.casters.push(o); } } }
+      if (d < TREE && this.showTrees) { const t = this.get('t', tx, ty); this.want(t, pri + 400); if (t?.state === 2) for (const o of t.objs) { if (o.userData.post) o.visible = vis && d < LAMP_POSTS; else if (o.userData.lamp) { o.visible = vis && U.uLamps.value > 0.02; if (U.uLamps.value > 0.02) this.lights.push(o); } else { o.visible = vis; const g = (o as THREE.Mesh).geometry as THREE.InstancedBufferGeometry, src = this.treeGeo[d < TREE1 ? 0 : 1].getAttribute('position'); if (g.getAttribute('position') !== src) g.setAttribute('position', src); const k = Math.min(1, Math.max(0.22, 1.25 - d / TREE)); g.instanceCount = Math.round(o.userData.n * k * (0.4 + 0.6 * Math.min(1, q))); if (d < TREE * 0.6) this.casters.push(o); } } }
     }
     for (const kind of ['f', 'l'] as const) for (const k of this.have[kind] ?? []) {
       const [tx, ty] = k.split('_').map(Number), cx = tx * 4000 + 2000, cz = -(ty * 4000 + 2000); sph.center.set(cx, 60, cz); sph.radius = 3000;

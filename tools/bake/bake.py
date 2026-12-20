@@ -962,8 +962,15 @@ for x, y, lt, ht in L.get('tree', []):
     OSM_TREES[(int(x // TILE), int(y // TILE))].append((x, y, float(np.clip(h, 3.0, 26.0))))
 
 LIGHTS = collections.defaultdict(list)
-for x, y in L.get('lamp', []):
-    LIGHTS[(int(x // TILE), int(y // TILE))].append((x, y))
+# the third number is the way a lamp's arm points, towards its road: degrees anticlockwise from east plus one, or 0 where no road is near
+_lp = np.array([(x, y) for x, y in L.get('lamp', [])], 'f8').reshape(-1, 2)
+if len(_lp) and len(ROADS):
+    _rg = np.array([r[0] for r in ROADS], dtype=object); _pt = shapely.points(_lp[:, 0], _lp[:, 1])
+    _ia, _ib = shapely.STRtree(_rg).query_nearest(_pt, max_distance=18.0, all_matches=False); _hd = np.zeros(len(_lp))
+    for a_, b_ in zip(_ia, _ib):
+        q_ = _rg[b_].interpolate(_rg[b_].project(_pt[a_])); dx_, dy_ = q_.x - _lp[a_, 0], q_.y - _lp[a_, 1]
+        if math.hypot(dx_, dy_) > 0.3: _hd[a_] = 1 + round(math.degrees(math.atan2(dy_, dx_))) % 360
+    for (x, y), h_ in zip(_lp, _hd): LIGHTS[(int(x // TILE), int(y // TILE))].append((float(x), float(y), float(h_)))
 # Supplement lamps along lit or town-centre streets so built-up areas glow at night
 for g, cl, mat, w, br, lyr, one, nl, name, link, lit in ROADS:
     if cl > 5 or link or g.length < 15: continue
@@ -979,7 +986,7 @@ for g, cl, mat, w, br, lyr, one, nl, name, link, lit in ROADS:
         pt = g.interpolate(float(s)); p2 = g.interpolate(float(min(s + 2.0, g.length))); p1 = g.interpolate(float(max(s - 2.0, 0.0)))
         dx, dy = p2.x - p1.x, p2.y - p1.y; d = math.hypot(dx, dy) or 1.0; off = (w / 2 + 0.7) * (1 if i % 2 == 0 else -1)
         lx, ly = pt.x - dy / d * off, pt.y + dx / d * off
-        LIGHTS[(int(lx // TILE), int(ly // TILE))].append((float(lx), float(ly)))
+        LIGHTS[(int(lx // TILE), int(ly // TILE))].append((float(lx), float(ly), float(1 + round(math.degrees(math.atan2(pt.y - ly, pt.x - lx))) % 360)))
 LIGHTS = {k: np.array(v[:1200]) for k, v in LIGHTS.items()}
 
 # Canopy areas for organic tree synthesis in woods, parks & nature reserves 
@@ -1180,6 +1187,7 @@ def building_tile(tx, ty):
         la[:, 0] = np.clip(np.round((li[:, 0] - ox) * Q), -32767, 32767)
         la[:, 1] = np.clip(np.round(z * Q), -32767, 32767)
         la[:, 2] = np.clip(np.round(-(li[:, 1] - on) * Q), -32767, 32767)
+        la[:, 3] = li[:, 2]
     if len(tr) or len(la): write(f'{OUT}/t/{tx}_{ty}.bin', {}, {'t': tr if len(tr) else None, 'l': la if len(la) else None})
     keep = [t for t in tall if t[5] - t[1] > 10 or t[6] > 320]
     return (tx, ty, B.n, M.n, len(tr), len(la), keep)

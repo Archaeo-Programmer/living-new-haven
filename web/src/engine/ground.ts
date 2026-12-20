@@ -20,6 +20,8 @@ const FRAG = COMMON_FRAG + /* glsl */ `
 varying vec3 vW; varying float vAlong; varying float vMat; varying float vW8; varying float vInfo; varying float vAcross; varying vec2 vL;
 uniform vec3 uPal[41]; uniform float uMode; uniform vec2 uFarO; uniform float uMaskLo;
 float band(float x,float c,float w,float aa){return 1.-smoothstep(w,w+aa,abs(x-c));}
+${'' /* a line from ro along rd against a box: how far along it leaves the box (-1 = misses), and the face it leaves by */}
+float boxT(vec3 ro,vec3 rd,vec3 lo,vec3 hi,out vec3 nl){ vec3 t0=(lo-ro)/rd,t1=(hi-ro)/rd,tn=min(t0,t1),tf=max(t0,t1); float a=max(max(tn.x,tn.y),max(tn.z,0.)),b=min(tf.x,min(tf.y,tf.z)); nl=vec3(0.,1.,0.); if(b<a) return -1.; nl=b==tf.y?vec3(0.,sign(rd.y),0.):b==tf.x?vec3(sign(rd.x),0.,0.):vec3(0.,0.,sign(rd.z)); return b; }
 void main(){
   int m=int(vMat+.5);
   ${'' /* far tiles give way, cell by cell, to loaded near tiles */}
@@ -68,20 +70,43 @@ void main(){
   ${'' /* representative traffic: simulated, density follows observed/typical conditions */}
   if(uTrafficOn>.5&&m>=30&&m<=32&&vInfo<127.5){
     float n=max(1.,floor(mod(vInfo,16.)+.5)), one=step(15.5,mod(vInfo,32.)), hw=vW8*.5, lw=(hw*2.-(m==32?2.4:m==31?1.6:2.))/n, d=vAcross*hw+lw*n*.5, ln=floor(d/lw);
-    if(ln>=0.&&ln<n){
-      float dir=one>.5?1.:(ln>=n*.5?1.:-1.); float spd=(m==32?24.:m==31?10.:7.5)*(.9+.2*h11(ln+3.)); float gap=m==32?42.:m==31?38.:74.;
-      float s=dir*vAlong-uTime*spd; float cell=floor(s/gap); float r=h21(vec2(cell+ln*17.,floor(mod(vInfo,64.))+7.)); float den=uTraffic*(m==32?.95:m==31?.7:.42);
+    ${'' /* the road's own directions in the world, from how the strip's coordinates change across the screen; the eye; and how close we are */}
+    vec2 ax=dFdx(vW.xz), ay=dFdy(vW.xz), fa=vec2(dFdx(vAlong),dFdy(vAlong)), fc=vec2(dFdx(vAcross),dFdy(vAcross)); float det=ax.x*ay.y-ax.y*ay.x; det=abs(det)<1e-9?1e-9:det;
+    vec2 T=normalize(vec2(fa.x*ay.y-ax.y*fa.y,ax.x*fa.y-fa.x*ay.x)/det+1e-6), Bx=normalize(vec2(fc.x*ay.y-ax.y*fc.y,ax.x*fc.y-fc.x*ay.x)/det+1e-6);
+    vec3 E=normalize(cameraPosition-vW); float near3=smoothstep(1.3,.5,px), best=-1.; vec3 bc=vec3(0.);
+    ${'' /* this lane's car, and the car in the lane towards the eye, which can stand in front of this piece of road */}
+    for(int k=0;k<2;k++){
+      float l2=ln+(k==0?0.:(dot(E.xz,Bx)>0.?1.:-1.)); if(l2<0.||l2>=n||(k==1&&near3<.01)) continue;
+      float dir=one>.5?1.:(l2>=n*.5?1.:-1.); float spd=(m==32?24.:m==31?10.:7.5)*(.9+.2*h11(l2+3.)); float gap=m==32?42.:m==31?38.:74.;
+      float s=dir*vAlong-uTime*spd; float cell=floor(s/gap); float r=h21(vec2(cell+l2*17.,floor(mod(vInfo,64.))+7.)); float den=uTraffic*(m==32?.95:m==31?.7:.42);
       if(r<den){
-        float o=fract(s/gap)*gap-gap*.5+(h11(cell*3.7+ln)-.5)*gap*.4, x=d-(ln+.5)*lw, big=step(.93,h11(cell+9.)); float L=2.2+big*2.4, W=.92+big*.25;
-        float vis=smoothstep(2.6,.9,px); float body=(1.-smoothstep(L-.1,L+px*.6,abs(o)))*(1.-smoothstep(W-.1,W+px*.6,abs(x)));
-        float sh=(1.-smoothstep(L,L+.6+px,abs(o+.3)))*(1.-smoothstep(W,W+.6+px,abs(x-.3))); c*=1.-sh*.4*vis;
+        float o=fract(s/gap)*gap-gap*.5+(h11(cell*3.7+l2)-.5)*gap*.4, x=d-(l2+.5)*lw, big=step(.93,h11(cell+9.)); float L=2.2+big*2.4, W=.92+big*.25;
         vec3 cc=h11(cell*7.3)<.24?vec3(.82):h11(cell*5.1)<.35?vec3(.12,.13,.15):h11(cell*2.9)<.4?vec3(.42,.44,.47):mix(vec3(.36,.07,.06),vec3(.10,.17,.32),step(.5,h11(cell*1.7)));
-        float cab=(1.-smoothstep(1.1,1.2,abs(o+.2)))*(1.-smoothstep(.7,.8,abs(x))); cc=mix(cc,vec3(.05,.06,.08),cab*.55); c=mix(c,lit(cc,vec3(0.,1.,0.),vW,1.),body*vis);
-        ${'' /* head and tail lamps */}
-        float hl=exp(-pow(max(0.,o-L)/7.,2.)-x*x*.5)*step(L-.3,o); float tl=exp(-pow((o+L)/1.1,2.)-x*x*.9); float gl=max(uLamps,uWet*.35); float k=mix(1.,2.1,smoothstep(1.,5.,px));
-        emit+=(vec3(1.,.92,.76)*hl*.8+vec3(1.,.06,.03)*tl*.9)*gl*k;
+        if(k==0){
+          float vis=smoothstep(2.6,.9,px); float body=(1.-smoothstep(L-.1,L+px*.6,abs(o)))*(1.-smoothstep(W-.1,W+px*.6,abs(x)));
+          float sh=(1.-smoothstep(L,L+.6+px,abs(o+.3)))*(1.-smoothstep(W,W+.6+px,abs(x-.3))); c*=1.-sh*.4*vis;
+          float cab=(1.-smoothstep(1.1,1.2,abs(o+.2)))*(1.-smoothstep(.7,.8,abs(x))); c=mix(c,lit(mix(cc,vec3(.05,.06,.08),cab*.55),vec3(0.,1.,0.),vW,1.),body*vis);
+          ${'' /* head and tail lamps */}
+          float hl=exp(-pow(max(0.,o-L)/7.,2.)-x*x*.5)*step(L-.3,o); float tl=exp(-pow((o+L)/1.1,2.)-x*x*.9); float gl=max(uLamps,uWet*.35); float kk=mix(1.,2.1,smoothstep(1.,5.,px));
+          emit+=(vec3(1.,.92,.76)*hl*.8+vec3(1.,.06,.03)*tl*.9)*gl*kk;
+        }
+        if(near3>.01){
+          ${'' /* up close the car is two boxes, found by following the line from this piece of road back to the eye */}
+          vec3 rd=vec3(dir*dot(E.xz,T),max(E.y,.06),dot(E.xz,Bx)); rd+=step(abs(rd),vec3(1e-4))*1e-4; vec3 ro=vec3(o,0.,x), n1, n2;
+          vec3 lo1=vec3(-L,0.,-W), hi1=big>.5?vec3(L*.5,2.7,W):vec3(L,.78,W), lo2=big>.5?vec3(L*.5,0.,-W+.06):vec3(-L*.62,.78,-W+.1), hi2=big>.5?vec3(L,1.95,W-.06):vec3(L*.3,1.42,W-.1);
+          float t1=boxT(ro,rd,lo1,hi1,n1), t2=boxT(ro,rd,lo2,hi2,n2); bool second=t2>t1; float tt=second?t2:t1; vec3 nl=second?n2:n1;
+          if(tt>best&&tt>0.){
+            vec3 hp=ro+rd*tt, glass=vec3(.07,.09,.12), col=cc;
+            if(big>.5){ if(!second) col=mix(vec3(.80,.80,.78),cc,step(.6,h11(cell*4.3))); else if(nl.y<.5&&hp.y>1.05&&(nl.x>.5||abs(hp.x-L*.78)<L*.14)) col=glass; }
+            else if(second){ if(nl.y<.5) col=abs(nl.x)>.5||abs(hp.x+L*.16-.0)<L*.03?(abs(nl.x)>.5?glass:cc*.8):glass; else col=cc*1.06; }
+            if(abs(nl.z)>.5&&hp.y<.44&&abs(abs(hp.x)-L*(big>.5?.7:.62))<.4) col=vec3(.03);
+            vec3 Nw=normalize(vec3(T.x*nl.x*dir+Bx.x*nl.z,nl.y,T.y*nl.x*dir+Bx.y*nl.z));
+            best=tt; bc=lit(col,Nw,vW,nl.y>.5?1.:.82)+(col==glass?vec3(.10,.13,.17)*uSunCol*.25:vec3(0.));
+          }
+        }
       }
     }
+    if(best>0.) c=mix(c,bc,near3);
   }
   c+=emit;
   if(uXray>.01){ float g=max(0.,1.-abs(fract(vW.x/200.)-.5)*200./max(px*1.2,.6))*0.; c=mix(c,c*.32+vec3(.012,.018,.026),uXray); }

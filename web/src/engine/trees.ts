@@ -51,6 +51,30 @@ export function treeGeometry(detail: number): THREE.BufferGeometry {
 
 export const lampMaterial = new THREE.ShaderMaterial({
   uniforms: { ...U }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-  vertexShader: COMMON_VERT + `uniform float uPx; varying float vA; void main(){ vec4 w=modelMatrix*vec4(position.xyz,1.); w.y+=7.5; vec4 mv=viewMatrix*w; gl_Position=projectionMatrix*mv; float s=2.4/(uPx*-mv.z); gl_PointSize=clamp(s,1.6,22.); vA=min(1.,s/1.6); }`,
+  vertexShader: COMMON_VERT + `uniform float uPx; varying float vA; void main(){ vec4 w=modelMatrix*vec4(position.xyz,1.); float hd=position.w*32767.; if(hd>.5){ float a=radians(hd-1.); w.xz+=vec2(cos(a),-sin(a))*1.75; } w.y+=7.85; vec4 mv=viewMatrix*w; gl_Position=projectionMatrix*mv; float s=2.4/(uPx*-mv.z); gl_PointSize=clamp(s,1.6,22.); vA=min(1.,s/1.6); }`,
   fragmentShader: `precision highp float; uniform float uLamps; varying float vA; void main(){ vec2 p=gl_PointCoord*2.-1.; float d=dot(p,p); if(d>1.) discard; gl_FragColor=vec4(vec3(1.,.70,.40)*(exp(-d*5.)*1.2+exp(-d*28.)*3.2)*uLamps*vA,1.); }`,
 });
+
+/** A street lamp as an object: a pole, an arm over the road and a head. Local +X is the way the arm points. */
+export function lampPostGeometry(): THREE.BufferGeometry {
+  const pole = new THREE.CylinderGeometry(0.06, 0.1, 8, 6).toNonIndexed(); pole.translate(0, 4, 0);
+  const arm = new THREE.CylinderGeometry(0.04, 0.04, 1.75, 5).toNonIndexed(); arm.rotateZ(Math.PI / 2); arm.translate(0.9, 8.02, 0);
+  const head = new THREE.BoxGeometry(0.78, 0.13, 0.3).toNonIndexed(); head.translate(1.75, 7.98, 0);
+  const parts = [pole, arm, head], n = parts.reduce((s, g) => s + g.getAttribute('position').count, 0), pos = new Float32Array(n * 3), nor = new Float32Array(n * 3); let o = 0;
+  for (const g of parts) { pos.set(g.getAttribute('position').array as Float32Array, o); nor.set(g.getAttribute('normal').array as Float32Array, o); o += g.getAttribute('position').count * 3; }
+  return new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3)).setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+}
+/** inst.w is the arm's heading (degrees anticlockwise from east, plus one); 0 means no road is near, and the head sits on top of the pole. */
+export const lampPostMaterial = new THREE.ShaderMaterial({
+  uniforms: { ...U },
+  vertexShader: COMMON_VERT + /* glsl */ `attribute vec4 inst; varying vec3 vW; varying vec3 vN; varying float vHead;
+void main(){ vec4 I=inst*32767.; vec3 p=position, nn=normal; bool head=position.x>1.3; vHead=head?1.:0.;
+  if(I.w<.5){ if(head){ p.x-=1.75; p.y+=.12; } else if(position.x>.12) p=vec3(0.,7.9,0.); }
+  float a=radians(I.w-1.), ca=cos(a), sa=sin(a); vec3 q=vec3(p.x*ca+p.z*sa,p.y,-p.x*sa+p.z*ca); vN=vec3(nn.x*ca+nn.z*sa,nn.y,-nn.x*sa+nn.z*ca);
+  vec4 w=modelMatrix*vec4(I.xyz*.0625+q,1.); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
+  fragmentShader: COMMON_FRAG + /* glsl */ `varying vec3 vW; varying vec3 vN; varying float vHead;
+void main(){ vec3 N=normalize(vN); bool lens=vHead>.5&&N.y<-.5; vec3 c=lit(lens?vec3(.78,.76,.70):vec3(.20,.21,.22),N,vW,1.);
+  if(lens) c+=vec3(1.,.74,.45)*uLamps*2.6; else c+=vec3(1.,.72,.42)*uLamps*.02;
+  gl_FragColor=vec4(fog(c,vW,cameraPosition),1.); }`,
+});
+
