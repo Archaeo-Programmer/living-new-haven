@@ -971,22 +971,39 @@ if len(_lp) and len(ROADS):
         q_ = _rg[b_].interpolate(_rg[b_].project(_pt[a_])); dx_, dy_ = q_.x - _lp[a_, 0], q_.y - _lp[a_, 1]
         if math.hypot(dx_, dy_) > 0.3: _hd[a_] = 1 + round(math.degrees(math.atan2(dy_, dx_))) % 360
     for (x, y), h_ in zip(_lp, _hd): LIGHTS[(int(x // TILE), int(y // TILE))].append((float(x), float(y), float(h_)))
-# Supplement lamps along lit or town-centre streets so built-up areas glow at night
+# More lamps by rule, so built-up areas glow at night. Where the city gives a night-time brightness grid (ras/ntl.npy,
+# with ras/ntl.json for its corners) a street gets lamps where the satellite record shows light, closer together the
+# brighter it is, and none where a mapped lamp already stands. Without the grid, lit and town-centre streets get them.
+NTL = None
+if os.path.exists(f'{GEO}/ras/ntl.npy') and os.path.exists(f'{GEO}/ras/ntl.json'):
+    NTL = np.load(f'{GEO}/ras/ntl.npy'); _nj = json.load(open(f'{GEO}/ras/ntl.json'))
+def night(x, n):
+    lon, lat = inv(x, n); (a0, a1), (b0, b1) = _nj['lon'], _nj['lat']; hh, ww = NTL.shape
+    j_ = min(max(int(round((float(lon) - a0) / (a1 - a0) * (ww - 1))), 0), ww - 1); i_ = min(max(int(round((float(lat) - b0) / (b1 - b0) * (hh - 1))), 0), hh - 1)
+    return float(NTL[i_, j_])
+_cand = []
 for g, cl, mat, w, br, lyr, one, nl, name, link, lit in ROADS:
     if cl > 5 or link or g.length < 15: continue
-    is_lit = (lit == 'yes')
-    if not is_lit:
-        mp = g.interpolate(0.5, normalized=True)
-        h_name = hood_at(mp.x, mp.y)
-        is_lit = (cl <= 5 and h_name in TOWNS)
-    if not is_lit: continue
-    step = 44.0 if cl <= 3 else 56.0
+    mp = g.interpolate(0.5, normalized=True)
+    if NTL is not None:
+        glow = night(mp.x, mp.y)
+        if lit != 'yes' and glow < 8.0: continue
+        step = (40.0 if glow >= 45 else 52.0 if glow >= 20 else 66.0) - (6.0 if cl <= 3 else 0.0)
+    else:
+        if lit != 'yes' and hood_at(mp.x, mp.y) not in TOWNS: continue
+        step = 44.0 if cl <= 3 else 56.0
     # a lamp stands at the kerb, on alternate sides of the street, not over the centre line
     for i, s in enumerate(np.arange(step * 0.5, g.length, step)):
         pt = g.interpolate(float(s)); p2 = g.interpolate(float(min(s + 2.0, g.length))); p1 = g.interpolate(float(max(s - 2.0, 0.0)))
         dx, dy = p2.x - p1.x, p2.y - p1.y; d = math.hypot(dx, dy) or 1.0; off = (w / 2 + 0.7) * (1 if i % 2 == 0 else -1)
         lx, ly = pt.x - dy / d * off, pt.y + dx / d * off
-        LIGHTS[(int(lx // TILE), int(ly // TILE))].append((float(lx), float(ly), float(1 + round(math.degrees(math.atan2(pt.y - ly, pt.x - lx))) % 360)))
+        _cand.append((float(lx), float(ly), float(1 + round(math.degrees(math.atan2(pt.y - ly, pt.x - lx))) % 360)))
+if _cand:
+    _ca = np.array(_cand); _keep = np.ones(len(_ca), bool)
+    if NTL is not None and len(_lp):
+        _near = shapely.STRtree(shapely.points(_lp[:, 0], _lp[:, 1])).query(shapely.points(_ca[:, 0], _ca[:, 1]), predicate='dwithin', distance=28.0)[0]; _keep[_near] = False
+    for lx, ly, h_ in _ca[_keep]: LIGHTS[(int(lx // TILE), int(ly // TILE))].append((float(lx), float(ly), float(h_)))
+    log('lamps', 'mapped', len(_lp), 'added by rule', int(_keep.sum()), 'from night lights' if NTL is not None else 'by town rule')
 LIGHTS = {k: np.array(v[:1200]) for k, v in LIGHTS.items()}
 
 # Canopy areas for organic tree synthesis in woods, parks & nature reserves 

@@ -16,6 +16,8 @@ data/
 !.env.example
 # scratch and editors
 shots/
+# the owner's own reference material, kept local
+other-refs/
 __pycache__/
 *.pyc
 .DS_Store
