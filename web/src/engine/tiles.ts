@@ -103,7 +103,7 @@ export class City {
       }
       if (s.l) {
         // the lamp posts themselves, seen from close by in daylight as well as at night
-        const pg = new THREE.InstancedBufferGeometry(); pg.setAttribute('position', LAMP_POST.getAttribute('position')); pg.setAttribute('normal', LAMP_POST.getAttribute('normal')); pg.setAttribute('inst', once(new THREE.InstancedBufferAttribute(s.l.slice(), 4, true))); pg.instanceCount = s.l.length / 4; pg.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 20, 0), R);
+        const pg = new THREE.InstancedBufferGeometry(); pg.setAttribute('position', LAMP_POST.getAttribute('position')); pg.setAttribute('normal', LAMP_POST.getAttribute('normal')); pg.setAttribute('part', LAMP_POST.getAttribute('part')); pg.setAttribute('inst', once(new THREE.InstancedBufferAttribute(s.l.slice(), 4, true))); pg.instanceCount = s.l.length / 4; pg.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 20, 0), R);
         const po = new THREE.Mesh(pg, lampPostMaterial); po.position.set(t.cx, 0, t.cz); po.renderOrder = 8; po.visible = false; po.matrixAutoUpdate = false; po.updateMatrix(); po.userData.post = true; this.group.add(po); t.objs.push(po); po.updateMatrixWorld(true);
         const g = new THREE.BufferGeometry(); g.setAttribute('position', once(new THREE.BufferAttribute(s.l, 4, true))); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 20 / SC, 0), R / SC);
         const o = new THREE.Points(g, lampMaterial); o.position.set(t.cx, 0, t.cz); o.scale.setScalar(SC); o.renderOrder = 30; o.visible = false; o.matrixAutoUpdate = false; o.updateMatrix(); o.userData.lamp = true; this.group.add(o); t.objs.push(o); o.updateMatrixWorld(true);

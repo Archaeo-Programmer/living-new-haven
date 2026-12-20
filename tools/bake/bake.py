@@ -898,7 +898,50 @@ log('overture buildings', len(rows), 'osm buildings', len(OB), 'areas', len(HOOD
 def hood_at(x, n):
     r = HTREE.query(shapely.points(x, n), predicate='within'); return HOODS[r[0]][0] if len(r) else ''
 
-def style(hood, h, area, cls, sub, rnd):
+# What the assessors record for the lot a building stands on, if the city's recipe left it in <geo>/misc/parcels.pkl:
+# the year built and a use class (1 house, 2 flats, 3 shops and offices, 4 industry, 5 public). It steers the choice of
+# wall material below. It is an inference from age and use, not a record of what the walls are made of.
+PARCELS = None
+if os.path.exists(f'{GEO}/misc/parcels.pkl'):
+    _pp = pickle.load(open(f'{GEO}/misc/parcels.pkl', 'rb')); _pg = shapely.from_wkb(_pp['wkb'])
+    PARCELS = (shapely.STRtree(_pg), _pp['year'], _pp['use']); log('parcels', len(_pg), 'with a year built', int((_pp['year'] > 0).sum()))
+def parcel(x, n):
+    """(year built or 0, use class or 0) of the lot at a point."""
+    if PARCELS is None: return 0, 0
+    r = PARCELS[0].query(shapely.points(x, n), predicate='within')
+    if not len(r): return 0, 0
+    yr = PARCELS[1][r]; us = PARCELS[2][r]
+    return int(yr[yr > 0].min()) if (yr > 0).any() else 0, int(us[us > 0][0]) if (us > 0).any() else 0
+
+def style(hood, h, area, cls, sub, rnd, yr=0, use=0):
+    if yr or use:
+        s_ = style_by_age(h, area, cls, sub, rnd, yr, use)
+        if s_: return s_
+    return style_plain(hood, h, area, cls, sub, rnd)
+
+def style_by_age(h, area, cls, sub, rnd, yr, use):
+    old, mid = 0 < yr < 1940, 1940 <= yr < 1978
+    if cls in ('church', 'cathedral', 'chapel', 'abbey', 'castle', 'courthouse', 'museum'): return None
+    if cls in ('university', 'college', 'school', 'library', 'hospital', 'civic', 'government', 'public', 'train_station') or sub in ('civic', 'religious', 'education', 'medical') or use == 5:
+        if old: return 'stone' if rnd < .55 else ('brick' if rnd < .9 else 'brownstone')
+        if mid: return 'concrete' if rnd < .4 else ('brick' if rnd < .75 else 'civic')
+        if yr: return 'modern' if rnd < .5 else ('glass' if rnd < .75 and h > 12 else 'brick')
+        return None
+    if use == 4 or cls in ('industrial', 'warehouse', 'factory') or sub == 'industrial': return 'brick' if old and h > 7 else 'industrial'
+    if h > 22:
+        if old: return 'stone' if rnd < .5 else 'brick'
+        if mid: return 'concrete' if rnd < .5 else ('modern' if rnd < .8 else 'brick')
+        return ('glass' if rnd < .5 else 'modern') if yr else None
+    if use == 1 and h < 15: return 'wood' if rnd < (.84 if old else .93) else 'brick'  # New England houses are timber, a few brick
+    if use in (2, 3):
+        if area < 260 and h < 12 and use == 2: return 'wood' if rnd < .7 else 'brick'  # flats in a converted house
+        if old: return 'brick' if rnd < .62 else ('brownstone' if rnd < .74 else 'stone')
+        if mid: return 'brick' if rnd < .45 else ('concrete' if rnd < .8 else 'modern')
+        if yr: return ('modern' if rnd < .5 else ('glass' if rnd < .7 and h > 12 else 'brick')) if area > 400 else ('wood' if rnd < .6 else 'modern')
+        if use == 3 and area > 900 and h < 11: return 'industrial' if rnd < .5 else 'concrete'  # a big low shed of a shop
+    return None
+
+def style_plain(hood, h, area, cls, sub, rnd):
     if cls in ('industrial', 'warehouse', 'factory', 'hangar', 'farm_auxiliary', 'barn', 'cowshed', 'shed') or sub == 'industrial' or sub == 'agricultural': return 'industrial'
     if cls in ('church', 'cathedral', 'chapel', 'abbey', 'castle', 'civic', 'government', 'library', 'museum', 'courthouse', 'university', 'college', 'school', 'hospital', 'public', 'train_station') or sub in ('civic', 'religious', 'education', 'medical'):
         return 'stone' if cls in ('church', 'cathedral', 'chapel', 'abbey', 'castle', 'courthouse', 'museum') else ('modern' if h > 16 and rnd < .4 else 'civic')
@@ -1004,6 +1047,39 @@ if _cand:
         _near = shapely.STRtree(shapely.points(_lp[:, 0], _lp[:, 1])).query(shapely.points(_ca[:, 0], _ca[:, 1]), predicate='dwithin', distance=28.0)[0]; _keep[_near] = False
     for lx, ly, h_ in _ca[_keep]: LIGHTS[(int(lx // TILE), int(ly // TILE))].append((float(lx), float(ly), float(h_)))
     log('lamps', 'mapped', len(_lp), 'added by rule', int(_keep.sum()), 'from night lights' if NTL is not None else 'by town rule')
+# Lanterns: a lamp on a campus, in a park or on a square is a short post with a lantern on top, not a roadway lamp with an
+# arm, and is marked by having no heading. That covers mapped lamps and lamps by rule on small streets there, and it adds
+# lanterns along the lit footpaths of those places (with the brightness grid: only where the satellite record shows light).
+_soft = [p for p, c in AREAS if c in ('campus', 'park', 'plaza') and p.area > 400]
+if _soft:
+    _st = shapely.STRtree(_soft); _nl = 0
+    _big = shapely.STRtree([r[0] for r in ROADS if r[1] <= 3]) if any(r[1] <= 3 for r in ROADS) else None
+    for k_, v_ in LIGHTS.items():
+        if not v_: continue
+        a_ = np.array(v_); pt_ = shapely.points(a_[:, 0], a_[:, 1]); hit = np.zeros(len(a_), bool); hit[_st.query(pt_, predicate='dwithin', distance=10.0)[0]] = True
+        if _big is not None: hit[_big.query(pt_, predicate='dwithin', distance=14.0)[0]] = False  # a main road keeps its roadway lamps
+        a_[hit, 2] = 0.0; _nl += int(hit.sum()); LIGHTS[k_] = [tuple(r_) for r_ in a_]
+    _pc = []
+    for g, cl, mat, w, br, lyr, one, nl, name, link, lit in ROADS:
+        if cl not in (7, 8) or br or g.length < 25: continue
+        mp = g.interpolate(0.5, normalized=True)
+        if not len(_st.query(mp, predicate='within')): continue
+        if lit != 'yes' and (NTL is None or night(mp.x, mp.y) < 15.0): continue
+        for i, s_ in enumerate(np.arange(16.0, g.length, 32.0)):
+            pt = g.interpolate(float(s_)); p2 = g.interpolate(float(min(s_ + 2.0, g.length))); p1 = g.interpolate(float(max(s_ - 2.0, 0.0)))
+            dx, dy = p2.x - p1.x, p2.y - p1.y; d = math.hypot(dx, dy) or 1.0; off = (w / 2 + 0.5) * (1 if i % 2 == 0 else -1)
+            _pc.append((float(pt.x - dy / d * off), float(pt.y + dx / d * off)))
+    if _pc:
+        # none within 16 m of a lamp that is already there, nor of a lantern already placed on a neighbouring path
+        _pa = np.array(_pc); _all = np.array([(r_[0], r_[1]) for v_ in LIGHTS.values() for r_ in v_]).reshape(-1, 2); _ok = np.ones(len(_pa), bool)
+        if len(_all): _ok[shapely.STRtree(shapely.points(_all[:, 0], _all[:, 1])).query(shapely.points(_pa[:, 0], _pa[:, 1]), predicate='dwithin', distance=16.0)[0]] = False
+        _cell = set()
+        for j_ in np.nonzero(_ok)[0]:
+            c_ = (int(_pa[j_, 0] // 16), int(_pa[j_, 1] // 16))
+            if c_ in _cell: _ok[j_] = False; continue
+            _cell.add(c_); LIGHTS[(int(_pa[j_, 0] // TILE), int(_pa[j_, 1] // TILE))].append((float(_pa[j_, 0]), float(_pa[j_, 1]), 0.0))
+        log('lanterns', _nl, 'lamps on campuses, parks and squares,', int(_ok.sum()), 'added along their paths')
+    else: log('lanterns', _nl, 'lamps on campuses, parks and squares')
 LIGHTS = {k: np.array(v[:1200]) for k, v in LIGHTS.items()}
 
 # Canopy areas for organic tree synthesis in woods, parks & nature reserves 
@@ -1116,14 +1192,14 @@ def building_tile(tx, ty):
         if k in RUSE and zdk is None and not minh:
             # the surveyed roof, in place of the footprint pushed up to one height
             c = shapely.get_coordinates(g); z0 = float(height(c[:, 0], c[:, 1]).min()); h = float(np.clip(max(q_[4] for q_ in RUSE[k]), 2.6, 250))
-            sty_name, tint = lm if lm else (style(hood, h, BAREA[k], bcls, sub or '', r), 0); sty = STY[sty_name]
+            sty_name, tint = lm if lm else (style(hood, h, BAREA[k], bcls, sub or '', r, *parcel(x, n)), 0); sty = STY[sty_name]
             rec(*g.bounds, z0, z0 + h, nm)
             for q_ in RUSE[k]: v, t = roof_mesh(q_[1], q_[2], q_[3], z0); B.add(v, z0, sty, r, t, z0 + h, ox, on, tint)
             for p in polys(g): emit_mid(p, z0, z0 + (h if sty else h * .9), sty, r, tint)
             continue
         for p in polys(g):
             c = shapely.get_coordinates(p); z0 = float(height(c[:, 0], c[:, 1]).min()) if zdk is None else zdk; area = p.area
-            sty_name, tint = lm if lm else (style(hood, h, area, bcls, sub or '', r), 0)
+            sty_name, tint = lm if lm else (style(hood, h, area, bcls, sub or '', r, *parcel(x, n)), 0)
             sty = STY[sty_name]; o = obb(p)
             if o is None: continue
             rec(*p.bounds, z0, z0 + h, nm)

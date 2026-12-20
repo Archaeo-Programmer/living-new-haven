@@ -51,30 +51,41 @@ export function treeGeometry(detail: number): THREE.BufferGeometry {
 
 export const lampMaterial = new THREE.ShaderMaterial({
   uniforms: { ...U }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-  vertexShader: COMMON_VERT + `uniform float uPx; varying float vA; void main(){ vec4 w=modelMatrix*vec4(position.xyz,1.); float hd=position.w*32767.; if(hd>.5){ float a=radians(hd-1.); w.xz+=vec2(cos(a),-sin(a))*1.75; } w.y+=7.85; vec4 mv=viewMatrix*w; gl_Position=projectionMatrix*mv; float s=2.4/(uPx*-mv.z); gl_PointSize=clamp(s,1.6,22.); vA=min(1.,s/1.6); }`,
+  vertexShader: COMMON_VERT + `uniform float uPx; varying float vA; void main(){ vec4 w=modelMatrix*vec4(position.xyz,1.); float hd=position.w*32767.; if(hd>.5){ float a=radians(hd-1.); w.xz+=vec2(cos(a),-sin(a))*1.75; w.y+=7.85; } else w.y+=4.2; vec4 mv=viewMatrix*w; gl_Position=projectionMatrix*mv; float s=2.4/(uPx*-mv.z); gl_PointSize=clamp(s,1.6,22.); vA=min(1.,s/1.6); }`,
   fragmentShader: `precision highp float; uniform float uLamps; varying float vA; void main(){ vec2 p=gl_PointCoord*2.-1.; float d=dot(p,p); if(d>1.) discard; gl_FragColor=vec4(vec3(1.,.70,.40)*(exp(-d*5.)*1.2+exp(-d*28.)*3.2)*uLamps*vA,1.); }`,
 });
 
-/** A street lamp as an object: a pole, an arm over the road and a head. Local +X is the way the arm points. */
+/** A street lamp as an object, in two kinds that share one mesh. The roadway kind is a tall pole with an arm over the
+ *  road and a head (local +X is the way the arm points). The lantern kind, drawn where a lamp has no heading, is a short
+ *  dark post with a glass lantern on top, as on a campus or in a park. `part`: 0 pole, 1 arm, 2 head, 3 lantern glass, 4 lantern metal. */
 export function lampPostGeometry(): THREE.BufferGeometry {
-  const pole = new THREE.CylinderGeometry(0.06, 0.1, 8, 6).toNonIndexed(); pole.translate(0, 4, 0);
+  const cyl = (r0: number, r1: number, y0: number, y1: number, n = 8) => { const g = new THREE.CylinderGeometry(r1, r0, y1 - y0, n).toNonIndexed(); g.translate(0, (y0 + y1) / 2, 0); return g; };
+  const pole = cyl(0.1, 0.06, 0, 8, 6);
   const arm = new THREE.CylinderGeometry(0.04, 0.04, 1.75, 5).toNonIndexed(); arm.rotateZ(Math.PI / 2); arm.translate(0.9, 8.02, 0);
   const head = new THREE.BoxGeometry(0.78, 0.13, 0.3).toNonIndexed(); head.translate(1.75, 7.98, 0);
-  const parts = [pole, arm, head], n = parts.reduce((s, g) => s + g.getAttribute('position').count, 0), pos = new Float32Array(n * 3), nor = new Float32Array(n * 3); let o = 0;
-  for (const g of parts) { pos.set(g.getAttribute('position').array as Float32Array, o); nor.set(g.getAttribute('normal').array as Float32Array, o); o += g.getAttribute('position').count * 3; }
-  return new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3)).setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  const LY = 3.7; // top of the lantern post
+  const parts: [THREE.BufferGeometry, number][] = [[pole, 0], [arm, 1], [head, 2],
+    [cyl(0.2, 0.15, 0, 0.5), 4], [cyl(0.09, 0.17, LY - 0.05, LY + 0.2), 4], // plinth at the foot, collar under the glass
+    [cyl(0.17, 0.29, LY + 0.2, LY + 0.62), 3], [cyl(0.29, 0.23, LY + 0.62, LY + 0.86), 3], // the glass, widest two thirds up
+    [cyl(0.3, 0.2, LY + 0.86, LY + 0.96), 4], [cyl(0.2, 0.03, LY + 0.96, LY + 1.14), 4]]; // cap and finial
+  const n = parts.reduce((s, g) => s + g[0].getAttribute('position').count, 0), pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), part = new Float32Array(n); let o = 0;
+  for (const [g, k] of parts) { const c = g.getAttribute('position').count; pos.set(g.getAttribute('position').array as Float32Array, o * 3); nor.set(g.getAttribute('normal').array as Float32Array, o * 3); part.fill(k, o, o + c); o += c; }
+  return new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3)).setAttribute('normal', new THREE.BufferAttribute(nor, 3)).setAttribute('part', new THREE.BufferAttribute(part, 1));
 }
-/** inst.w is the arm's heading (degrees anticlockwise from east, plus one); 0 means no road is near, and the head sits on top of the pole. */
 export const lampPostMaterial = new THREE.ShaderMaterial({
   uniforms: { ...U },
-  vertexShader: COMMON_VERT + /* glsl */ `attribute vec4 inst; varying vec3 vW; varying vec3 vN; varying float vHead;
-void main(){ vec4 I=inst*32767.; vec3 p=position, nn=normal; bool head=position.x>1.3; vHead=head?1.:0.;
-  if(I.w<.5){ if(head){ p.x-=1.75; p.y+=.12; } else if(position.x>.12) p=vec3(0.,7.9,0.); }
+  vertexShader: COMMON_VERT + /* glsl */ `attribute vec4 inst; attribute float part; varying vec3 vW; varying vec3 vN; varying float vPart; varying float vLan; varying vec2 vL;
+void main(){ vec4 I=inst*32767.; vec3 p=position, nn=normal; bool lantern=I.w<.5; vPart=part; vLan=lantern?1.:0.; vL=position.xz;
+  if(lantern){ if(part<.5){ p.y*=.4625; p.xz*=1.15; } else if(part<2.5) p=vec3(0.); } else if(part>2.5) p=vec3(0.);
   float a=radians(I.w-1.), ca=cos(a), sa=sin(a); vec3 q=vec3(p.x*ca+p.z*sa,p.y,-p.x*sa+p.z*ca); vN=vec3(nn.x*ca+nn.z*sa,nn.y,-nn.x*sa+nn.z*ca);
   vec4 w=modelMatrix*vec4(I.xyz*.0625+q,1.); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
-  fragmentShader: COMMON_FRAG + /* glsl */ `varying vec3 vW; varying vec3 vN; varying float vHead;
-void main(){ vec3 N=normalize(vN); bool lens=vHead>.5&&N.y<-.5; vec3 c=lit(lens?vec3(.78,.76,.70):vec3(.20,.21,.22),N,vW,1.);
-  if(lens) c+=vec3(1.,.74,.45)*uLamps*2.6; else c+=vec3(1.,.72,.42)*uLamps*.02;
+  fragmentShader: COMMON_FRAG + /* glsl */ `varying vec3 vW; varying vec3 vN; varying float vPart; varying float vLan; varying vec2 vL;
+void main(){ vec3 N=normalize(vN); bool glass=vPart>2.5&&vPart<3.5, metal=vPart>3.5, lens=vPart>1.5&&vPart<2.5&&N.y<-.5;
+  // lantern glass is ribbed by a dark cage: eight bars round it
+  float bar=glass?smoothstep(.80,.93,abs(cos(atan(vL.y,vL.x)*4.))):0.;
+  vec3 base=lens?vec3(.78,.76,.70):glass?mix(vec3(.86,.90,.84),vec3(.07,.08,.08),bar):metal?vec3(.07,.08,.08):(vLan>.5?vec3(.07,.08,.08):vec3(.20,.21,.22));
+  vec3 c=lit(base,N,vW,1.);
+  if(lens) c+=vec3(1.,.74,.45)*uLamps*2.6; else if(glass) c+=vec3(1.,.86,.62)*uLamps*2.2*(1.-bar); else c+=vec3(1.,.72,.42)*uLamps*.02;
   gl_FragColor=vec4(fog(c,vW,cameraPosition),1.); }`,
 });
 
