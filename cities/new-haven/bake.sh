@@ -31,4 +31,9 @@ if [ ! -s "$G/misc/parcels.pkl" ]; then
   mkdir -p "$G/misc"
   "$V/bin/python" cities/new-haven/bake/fetch_parcels.py "$G" || { rm -f "$G/misc/parcels.pkl" "$G/misc/parcels.pkl.part"; echo "parcels: not fetched this time; the bake carries on without them"; }
 fi
+# the state's 2023 photograph from above, at 2 m (about 45 requests, two minutes; 630 MB kept in the cache), gives each
+# roof the colour it really has. It needs the LiDAR heights. Without it roofs keep the colours picked by rule.
+if [ -s "$G/ras/hag2.npy" ] && [ ! -s "$G/ras/ortho2.npy" ]; then
+  "$V/bin/python" cities/new-haven/bake/fetch_ortho.py "$G" || { rm -f "$G/ras/ortho2.npy" "$G/ras/ortho2.npy.part"; echo "ortho: not fetched this time; the bake carries on without it"; }
+fi
 exec sh tools/bake/world.sh
