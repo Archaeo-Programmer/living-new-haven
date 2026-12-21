@@ -71,7 +71,7 @@ void main(){
   if(uWet>.02&&!veg&&sn<.5){ vec3 V=normalize(cameraPosition-vW); vec3 R=reflect(-V,normalize(N+vec3(noise(vW.xz*.09)-.5,0.,noise(vW.zx*.09+.4)-.5)*.05)); float fr=.03+.6*pow(1.-max(V.y,0.),5.); c+=sky(R)*fr*uWet*(road>.5?1.:.35); }
   ${'' /* street lamps */}
   if(road>.5&&m!=33&&m!=34&&uLamps>.01){
-    float sp=m==32?46.:m==31?36.:44.; float a=fract(vAlong/sp)-.5; float sd=m==32?vAcross*.4:vAcross*vW8*.5; float q=exp(-(a*a*sp*sp+sd*sd)/(m==32?260.:120.));
+    float sp=m==32?46.:m==31?36.:44.; float a=fract(vAlong/sp)-.5; float sd=m==32?vAcross*.4:vAcross*vW8*.5; float q=exp(-(a*a*sp*sp+sd*sd)/(m==32?700.:440.)); q=.42+.58*q; ${'' /* wide pools that overlap, over a lit floor: a lit street is bright from end to end, not a row of spots, and where streets meet their pools do not show as patches */}
     ${'' /* arterials carry the light; side streets are dim; paths in parks are dark */}
     float far=smoothstep(1.,6.,px), lum=mix(q,.24,far), k=m==28?0.:m==29?.13:m==30?.56:m==31?.98:m==39?.6:1.;
     vec3 lc=m==32?vec3(1.,.70,.40):mix(vec3(1.,.62,.30),vec3(1.,.83,.60),smoothstep(.35,.65,noise(vW.xz*.0006+.37)));
@@ -97,7 +97,7 @@ void main(){
           float sh=(1.-smoothstep(L,L+.7+px,abs(o+.3)))*(1.-smoothstep(W,W+.7+px,abs(x-.3))); c*=1.-sh*.5*vis;
           float cab=(1.-smoothstep(1.1,1.2,abs(o+.2)))*(1.-smoothstep(.7,.8,abs(x))); c=mix(c,lit(mix(cc,vec3(.05,.06,.08),cab*.55),vec3(0.,1.,0.),vW,1.),body*vis*(1.-near3));
           ${'' /* head and tail lamps */}
-          float hl=exp(-pow(max(0.,o-L)/7.,2.)-x*x*.5)*step(L-.3,o); float tl=exp(-pow((o+L)/1.1,2.)-x*x*.9); float gl=max(uLamps,uWet*.35); float kk=mix(1.,2.1,smoothstep(1.,5.,px));
+          float dd=max(0.,o-L), wv=.6+dd*.17; float hl=exp(-dd/3.6-x*x/(wv*wv))*step(L-.3,o)*.5; ${'' /* a pool of light that widens and fades ahead of the car, not a bright bar */} float tl=exp(-pow((o+L)/1.1,2.)-x*x*.9); float gl=max(uLamps,uWet*.35); float kk=mix(1.,2.1,smoothstep(1.,5.,px));
           emit+=(vec3(1.,.92,.76)*hl*.8+vec3(1.,.06,.03)*tl*.9)*gl*kk;
         }
         if(near3>.01){

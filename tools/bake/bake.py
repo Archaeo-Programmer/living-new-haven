@@ -566,6 +566,37 @@ def bank():
     hi = np.max([ndimage.map_coordinates(DTM10, [(N_END - (P[:, 1] + o[1])) / 10 - .5, ((P[:, 0] + o[0]) - GX0) / 10 - .5], order=1, mode='nearest') for o in offs], axis=0)
     new = np.maximum(HG[m], np.round(hi * Q) / Q); n = int((new > HG[m] + 0.2).sum()); HG[m] = new
     return n
+def level_streets():
+    """Press the drawn land to the streets. Each street gets a height line of its own: the surveyed ground along its middle,
+    smoothed over about 30 m so it has no bumps. Grid points on the street and within 7 m of its edge take that height (the
+    grid is too coarse to hold less), and it fades back into the land over the next 12 m. So a street on a hillside is level from kerb to kerb, as a built street is, instead of
+    tilting with the slope, and it rides smoothly along its length. Bridges are left out. Returns the grid points moved."""
+    if not BAKE.get('levelStreets'): return 0  # a city asks for it in bake.json
+    X, Z, HWD, NR = [], [], [], []
+    for g, cl, mat, w, br, lyr, one, nl, name, link, lit in ROADS:
+        if cl > 5 or br or g.geom_type != 'LineString' or g.length < 12: continue
+        sd = np.linspace(0, g.length, max(3, int(g.length / 4) + 1)); p = shapely.get_coordinates(shapely.line_interpolate_point(g, sd))
+        z = ndimage.map_coordinates(land10, [(N_END - p[:, 1]) / 10 - .5, (p[:, 0] - GX0) / 10 - .5], order=1, mode='nearest')
+        if len(z) > 4: z = ndimage.gaussian_filter1d(z, 15.0 / max(float(sd[1] - sd[0]), 0.5), mode='nearest')
+        t = np.gradient(p, axis=0); t /= np.hypot(t[:, 0], t[:, 1])[:, None] + 1e-9
+        X.append(p); Z.append(z); HWD.append(np.full(len(p), w / 2 + 7.0)); NR.append(np.column_stack([-t[:, 1], t[:, 0]]))
+    if not X: return 0
+    X = np.concatenate(X); Z = np.concatenate(Z); HWD = np.concatenate(HWD); NR = np.concatenate(NR); tree = cKDTree(X); REACH = 36.0
+    tilt = lambda: float(np.abs(height(X[::7, 0] + NR[::7, 0] * 4, X[::7, 1] + NR[::7, 1] * 4) - height(X[::7, 0] - NR[::7, 0] * 4, X[::7, 1] - NR[::7, 1] * 4)).mean()); t0_ = tilt()
+    i0, i1 = np.searchsorted(gx, [X[:, 0].min() - REACH, X[:, 0].max() + REACH]); j0, j1 = np.searchsorted(gn, [X[:, 1].min() - REACH, X[:, 1].max() + REACH]); moved = 0
+    for ja in range(j0, j1, 256):  # in bands, to keep the memory small
+        jb = min(ja + 256, j1); xx, nn = np.meshgrid(gx[i0:i1], gn[ja:jb]); q = np.column_stack([xx.ravel(), nn.ravel()])
+        d, k = tree.query(q, k=6, distance_upper_bound=REACH); ok = np.isfinite(d); k = np.where(ok, k, 0)
+        # how firmly each street point nearby holds this grid point: fully on and just beside the street, fading out over the next 12 m
+        hold = np.where(ok, np.clip(1 - (d - HWD[k]) / 12.0, 0, 1), 0.0); wt = hold / np.maximum(d, 1.0) ** 2
+        tot = wt.sum(axis=1); m = tot > 0
+        if not m.any(): continue
+        tgt = (wt * Z[k]).sum(axis=1)[m] / tot[m]; f = hold.max(axis=1)[m]
+        blk = HG[ja:jb, i0:i1].ravel(); new = np.maximum(np.round((blk[m] + f * (tgt - blk[m])) * Q) / Q, 1.15)
+        moved += int((np.abs(new - blk[m]) > 0.05).sum()); blk[m] = new; HG[ja:jb, i0:i1] = blk.reshape(xx.shape)
+    log('streets tilt side to side over 8 m by', round(t0_, 2), 'm on average before,', round(tilt(), 2), 'm after')
+    return moved
+log('land pressed to the streets at', level_streets(), 'grid points')
 log('land raised at bridge ends:', bank(), 'grid points')
 log('land cut under bridges at', carve(), 'crossings')
 PROF = profiles({**{('r', i): (r[0], r[1], float(r[3]), r[5] if r[5] > 0 else 1) for i, r in enumerate(ROADS) if r[4]}, **{('t', i): (r[0], 2, 3.6, 1) for i, r in enumerate(RAILS) if r[2]}})
@@ -772,7 +803,7 @@ def ground_tile(tx, ty):
     land, oc, inl, wt, pr = land_water(bx)
     hasland = not land.is_empty and land.area > 1 or pr.area > 1
     if not hasland and inl.area < 1: return None
-    cells = grid_cells(x0, n0, TILE, 32); ct = STRtree(cells)
+    cells = grid_cells(x0, n0, TILE, LAND_CELLS); ct = STRtree(cells)
     base, ov_, st, wa = Mesh(), Mesh(), Mesh(), Mesh()
     drape(base, land, cells, ct, MAT['land'], height)
     skirt_edges(base, land, bx, height, 7, MAT['seawall'])

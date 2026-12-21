@@ -18,7 +18,10 @@ def to_local(geom):
     return shapely.transform(geom, lambda c: np.column_stack(fwd(c[:, 0], c[:, 1])))
 X0, N0 = (float(v) for v in fwd(W, S)); X1, N1 = (float(v) for v in fwd(E, N))
 TX0, TY0, TX1, TY1 = math.floor(X0 / TILE), math.floor(N0 / TILE), math.floor(X1 / TILE), math.floor(N1 / TILE)
-# global height grid: 32 cells per tile
-CELL = TILE / 32
+# global height grid: 32 cells per tile (31 m), or what the city's bake.json asks for in "landCells" (64 gives 16 m:
+# banks, cuttings and bridge approaches hold their shape better, for ground tiles about three times the size)
+_bj = os.path.join(CITY_DIR, 'bake.json')
+LAND_CELLS = int(os.environ.get('LAND_CELLS') or (json.load(open(_bj, encoding='utf8')).get('landCells', 32) if os.path.exists(_bj) else 32))
+CELL = TILE / LAND_CELLS
 GX0, GN0 = TX0 * TILE, TY0 * TILE
-GW, GH = (TX1 - TX0 + 1) * 32 + 1, (TY1 - TY0 + 1) * 32 + 1
+GW, GH = (TX1 - TX0 + 1) * LAND_CELLS + 1, (TY1 - TY0 + 1) * LAND_CELLS + 1
