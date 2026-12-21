@@ -5,5 +5,7 @@
     "https://rrgtfsfeeds.s3.amazonaws.com/gtfsmnr.zip",
     "https://www.ctrides.com/hlgtfs.zip",
     "https://content.amtrak.com/content/gtfs/GTFS.zip"
-  ]
+  ],
+  "landCells": 64,
+  "levelStreets": true
 }

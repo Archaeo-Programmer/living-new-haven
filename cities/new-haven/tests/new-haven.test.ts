@@ -15,6 +15,7 @@ import { games } from '../adapters/culture/sports.ts';
 import { groups } from '../adapters/roads/veo.ts';
 import { event as crash, road } from '../adapters/roads/crashes.ts';
 import { outfall, TOTALS } from '../adapters/env/sewer.ts';
+import { boxes } from '../adapters/civic/callboxes.ts';
 
 // What is true of New Haven in particular. The tests every city must pass are in tests/.
 
@@ -171,5 +172,14 @@ describe('sewer overflow points', () => {
   it('drops a point outside the map and gives no numbers for a water it has no totals for', () => {
     expect(outfall({ ...a, LATITUDE: 41.76, LONGITUDE: -72.67 }, 0)).toBeNull();
     expect((outfall({ ...a, RECEIVING_WATER: 'Farm River' }, 0)!.props as any).readings).toEqual([]);
+  });
+});
+
+describe('emergency call boxes', () => {
+  it('lists each mapped phone once, inside the map, most of them Yale\'s', () => {
+    const b = boxes();
+    expect(b.length).toBeGreaterThan(200); expect(new Set(b.map((e) => e.id)).size).toBe(b.length);
+    for (const e of b) expect(inBounds(e.lat, e.lon), e.id).toBe(true);
+    expect(b.filter((e) => /Yale University/.test(String((e.props as any).status))).length).toBeGreaterThan(b.length / 2);
   });
 });

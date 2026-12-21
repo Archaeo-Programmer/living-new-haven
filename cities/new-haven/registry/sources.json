@@ -1393,5 +1393,29 @@
   },
   "limitations": "Not live: the state's live overflow map has no documented interface. Each point stands for all outfalls into one water body, not a single pipe. Totals are for 2025, in events and cubic metres converted from gallons, and must be retyped each year. Shown in the Weather & environment sensors layer although it is not a sensor. Read the state's terms before going public.",
   "adapter": "cities/new-haven/adapters/env/sewer.ts"
+ },
+ {
+  "id": "emergency-phones",
+  "name": "Emergency call boxes",
+  "provider": "OpenStreetMap contributors",
+  "category": "civic",
+  "docs": "https://wiki.openstreetmap.org/wiki/Tag:emergency%3Dphone",
+  "endpoint": null,
+  "dataType": "static list",
+  "coverage": "The New Haven bounds; almost all are on and around Yale's campus",
+  "auth": "none",
+  "pricing": "free",
+  "rateLimit": "not applicable: nothing is fetched",
+  "updateFrequency": "manual",
+  "observedLatency": null,
+  "license": "© OpenStreetMap contributors (ODbL)",
+  "class": "static",
+  "status": "integrated",
+  "tested": {
+   "at": "2026-12-20",
+   "result": "305 phones tagged emergency=phone in the Connecticut extract used by the bake, 268 of them operated by Yale University. Not yet run through the probe."
+  },
+  "limitations": "Only as complete as OpenStreetMap: unmapped phones are missing and removed ones may still show. Not checked against Yale Public Safety's own list. Refreshed by hand with cities/new-haven/bake/list_callboxes.py.",
+  "adapter": "cities/new-haven/adapters/civic/callboxes.ts"
  }
 ]
