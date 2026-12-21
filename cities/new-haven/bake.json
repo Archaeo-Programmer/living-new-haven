@@ -7,5 +7,9 @@
     "https://content.amtrak.com/content/gtfs/GTFS.zip"
   ],
   "landCells": 64,
-  "levelStreets": true
+  "levelStreets": true,
+  "landmarks": [
+    ["^(Durfee Building|Welch Hall|Phelps Hall|Vanderbilt Hall|Dwight Hall.*|Linsly-Chittenden Hall|Street Hall|Battell Chapel|Skull and Bones Tomb)$", "brownstone", 0],
+    ["^(Branford College|Saybrook College|Jonathan Edwards College|Trumbull College|Berkeley College.*|Lanman-Wright Hall|Weir Hall|Sterling Memorial Library|Harkness Tower|Sterling Law Building|Payne Whitney Gymnasium|Hall of Graduate Studies|Humanities Quadrangle)$", "stone", 0]
+  ]
 }

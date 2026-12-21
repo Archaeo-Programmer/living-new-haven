@@ -36,4 +36,10 @@ fi
 if [ -s "$G/ras/hag2.npy" ] && [ ! -s "$G/ras/ortho2.npy" ]; then
   "$V/bin/python" cities/new-haven/bake/fetch_ortho.py "$G" || { rm -f "$G/ras/ortho2.npy" "$G/ras/ortho2.npy.part"; echo "ortho: not fetched this time; the bake carries on without it"; }
 fi
+# the real outline of every road surface from the state's 2023 impervious surface layer (CC0; about 1,400 shapes in 360
+# requests, ten minutes once, 40 MB kept): true kerb lines, corners and islands. Without it roads are strips drawn by rule.
+if [ ! -s "$G/misc/roadsurf.pkl" ]; then
+  mkdir -p "$G/misc"
+  "$V/bin/python" cities/new-haven/bake/fetch_roads.py "$G" || { rm -f "$G/misc/roadsurf.pkl" "$G/misc/roadsurf.pkl.part"; echo "road outlines: not fetched this time; the bake carries on without them"; }
+fi
 exec sh tools/bake/world.sh
