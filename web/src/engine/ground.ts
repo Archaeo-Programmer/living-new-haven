@@ -51,7 +51,7 @@ void main(){
   if(m==20){ alb*=.9+.14*step(.5,fract(vW.x*.35+vW.z*.2))*smoothstep(1.5,.2,px); }
   if(m==7) alb*=.95+.1*rough;
   if(m>=28&&m<=34||m==39){
-    road=1.; float ax=abs(vAcross), hw=vW8*.5, d=vAcross*hw, aa=px*.9; float n=floor(mod(vInfo,16.)+.5), one=step(15.5,mod(vInfo,32.));
+    road=1.; float ax=abs(vAcross), hw=vW8*.5, d=vAcross*hw, aa=px*.9; float n=floor(mod(vInfo,8.)+.5), one=step(15.5,mod(vInfo,32.));
     alb*=.94+.1*noise(vW.xz*.021);
     ${'' /* 64 in the info byte: the strip lies under a junction and carries no lane lines */}
     if(m>=30&&m<=32&&mod(vInfo,128.)<63.5){
@@ -59,7 +59,10 @@ void main(){
       float lw=(hw*2.-(m==32?2.4:m==31?1.6:2.))/max(n,1.);
       if(n>1.5){ for(float k=1.;k<n;k++){ float c=-lw*n*.5+lw*k; bool ctr=one<.5&&abs(k-floor(n*.5))<.1; if(ctr) alb=mix(alb,yl,(band(d,c-.16,.05,aa)+band(d,c+.16,.05,aa))*.8*vis*step(30.5,float(m)+.6)); else alb=mix(alb,wl,band(d,c,.07,aa)*dash*.75*vis); } }
       if(m>=31) alb=mix(alb,wl,band(abs(d),hw-.55,.07,aa)*.5*vis);
-    } else if(m==33){ float c=band(d,0.,.45,aa)*step(.45,fract(vAlong/60.)); alb=mix(alb,vec3(.95),max(c,band(abs(d),hw-1.2,.4,aa))*.8*smoothstep(6.,1.,px)); float el=step(.93,fract(vAlong/60.))*step(.96,ax); emit+=vec3(1.,.95,.7)*el*uLamps*6.; }
+    }
+    ${'' /* 8 in the info byte: a painted pedestrian crossing. Bars 60 cm wide along the traffic, every 1.2 m across the road; far off they blur to an even pale band */}
+    if(m>=30&&m<=32&&mod(vInfo,16.)>7.5){ float f=abs(fract(d/1.2+.5)-.5)*1.2; float bar=(1.-smoothstep(.3-aa,.3+aa,f))*step(abs(d),hw-.35); alb=mix(alb,vec3(.93,.91,.86),bar*.82*smoothstep(9.,3.,px)); }
+    if(m==33){ float c=band(d,0.,.45,aa)*step(.45,fract(vAlong/60.)); alb=mix(alb,vec3(.95),max(c,band(abs(d),hw-1.2,.4,aa))*.8*smoothstep(6.,1.,px)); float el=step(.93,fract(vAlong/60.))*step(.96,ax); emit+=vec3(1.,.95,.7)*el*uLamps*6.; }
     else if(m==34){ alb=mix(alb,vec3(.8,.62,.15),band(d,0.,.18,aa)*.8*smoothstep(2.5,.5,px)); float el=step(.9,fract(vAlong/30.))*step(.93,ax); emit+=vec3(.15,.35,1.)*el*uLamps*3.; }
     if(m==39) alb=mix(vec3(.52,.36,.31),vec3(.45),.35);
   }
@@ -79,7 +82,7 @@ void main(){
   } else if(uLamps>.01&&(m==27||m==16||m==17||m==19||m==20||m==11)) emit+=vec3(1.,.75,.5)*alb*uLamps*(m==19?.22:m==27?.09:.045);
   ${'' /* representative traffic: simulated, density follows observed/typical conditions */}
   if(uTrafficOn>.5&&m>=30&&m<=32&&vInfo<127.5){
-    float n=max(1.,floor(mod(vInfo,16.)+.5)), one=step(15.5,mod(vInfo,32.)), hw=vW8*.5, lw=(hw*2.-(m==32?2.4:m==31?1.6:2.))/n, d=vAcross*hw+lw*n*.5, ln=floor(d/lw);
+    float n=max(1.,floor(mod(vInfo,8.)+.5)), one=step(15.5,mod(vInfo,32.)), hw=vW8*.5, lw=(hw*2.-(m==32?2.4:m==31?1.6:2.))/n, d=vAcross*hw+lw*n*.5, ln=floor(d/lw);
     ${'' /* the road's own directions in the world, from how the strip's coordinates change across the screen; the eye; and how close we are */}
     vec2 ax=dFdx(vW.xz), ay=dFdy(vW.xz), fa=vec2(dFdx(vAlong),dFdy(vAlong)), fc=vec2(dFdx(vAcross),dFdy(vAcross)); float det=ax.x*ay.y-ax.y*ay.x; det=abs(det)<1e-9?1e-9:det;
     vec2 T=normalize(vec2(fa.x*ay.y-ax.y*fa.y,ax.x*fa.y-fa.x*ay.x)/det+1e-6), Bx=normalize(vec2(fc.x*ay.y-ax.y*fc.y,ax.x*fc.y-fc.x*ay.x)/det+1e-6);

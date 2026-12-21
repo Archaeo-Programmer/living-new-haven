@@ -448,6 +448,40 @@ def _merges():
         PLAIN[k] = out
     return tot
 _mm = _merges(); log('roads left bare where they run into a wider one:', len(MERGE), 'roads,', round(_mm), 'm')
+# Painted pedestrian crossings, from the map's own crossing points: XW lists, for each street, the stretches along it (in
+# metres) that carry the bars. They are a flag on the road strip itself, not a patch laid over it, so the traffic drawn
+# in that strip still runs across them.
+XW = {}
+def _crossings():
+    f = GEO + '/osm/marks.pkl'
+    if not os.path.exists(f): return 0
+    n = 0
+    for x, y, _ in pickle.load(open(f, 'rb'))['crossing']:
+        pt = shapely.points(x, y); ks = [int(k) for k in rd_tree.query(pt.buffer(0.4), predicate='intersects') if ROADS[k][1] <= 5 and not ROADS[k][4]]
+        if not ks or len(ks) > 2: continue  # three streets at one point is a junction's middle, not a crossing
+        for k in ks:
+            ll = float(RS[k][0][-1]); sx = float(shapely.line_locate_point(ROADS[k][0], pt))
+            if len(ks) == 2 and 1.5 < sx < ll - 1.5: break  # two streets crossing here, rather than one street in two pieces
+        else:
+            for k in ks:
+                ll = float(RS[k][0][-1]); sx = float(shapely.line_locate_point(ROADS[k][0], pt)); a, b = max(0.0, sx - 1.5), min(ll, sx + 1.5)
+                if b - a > 0.4: XW.setdefault(k, []).append((a, b))
+            n += 1
+    return n
+log('painted crossings', _crossings(), 'on', len(XW), 'streets')
+def xsplit(k, c, s):
+    """A stretch of road k (points c at distances s) cut where its painted crossings begin and end. Yields (points,
+    distances, crossing or not, first piece, last piece)."""
+    iv = XW.get(k)
+    if not iv: yield c, s, False, True, True; return
+    cuts = sorted({float(x) for ab in iv for x in ab if s[0] + 0.05 < x < s[-1] - 0.05}); on = lambda m: any(a <= m <= b for a, b in iv)
+    if not cuts: yield c, s, on((s[0] + s[-1]) / 2), True, True; return
+    add = np.column_stack([np.interp(cuts, s, c[:, 0]), np.interp(cuts, s, c[:, 1])])
+    sa = np.concatenate([s, cuts]); o = np.argsort(sa, kind='stable'); c, s = np.vstack([c, add])[o], sa[o]
+    ed = [float(s[0])] + cuts + [float(s[-1])]
+    for q in range(len(ed) - 1):
+        m = (s >= ed[q] - 1e-9) & (s <= ed[q + 1] + 1e-9)
+        if m.sum() >= 2: yield c[m], s[m], on((ed[q] + ed[q + 1]) / 2), q == 0, q == len(ed) - 2
 def merging(k, s):
     """True where the middle of a stretch of road k (distances s along it) lies in one of its MERGE stretches."""
     m = (float(s[0]) + float(s[-1])) / 2; return any(a <= m <= b for a, b in MERGE.get(k, ()))
@@ -969,11 +1003,12 @@ def ground_tile(tx, ty):
                 oth = others(c, ws, height(c[:, 0], c[:, 1]) + lf, own=k)
                 ribbon(st, c, ws, MAT['sidewalk'], height(c[:, 0], c[:, 1]), cap=cap, lay=True, lift=lf, level=level_of(c, ws, lf) - 0.08, hole=under(c, wr, oth), gap=oth)  # a step under its road
     for k in surf:
-        _, cl, mat, w, _, _, one, nl, _, link, _ = ROADS[k]; info = min(nl, 15) | (16 if one else 0) | (32 if link else 0)
-        for c, s, plain, cap in P[k]:
+        _, cl, mat, w, _, _, one, nl, _, link, _ = ROADS[k]; info = min(nl, 7) | (16 if one else 0) | (32 if link else 0)
+        for c, s, plain, cap, xw in ((c, s, plain, (cap[0] and fi, cap[1] and la), xw) for c_, s_, plain, cap in P[k] for c, s, xw, fi, la in xsplit(k, c_, s_)):
             lf = raised(c, cl, k, s); wr = width_along(k, s); ws = wr + ((3.6 if cl < 5 else 2.6) if cl in (2, 3, 4, 5) and not link else 0.0)
+            # 72 below: 8 paints a crossing's bars, 64 keeps the lane lines from running through them
             tp = 128 if (isinstance(wr, np.ndarray) and float(np.ptp(wr)) > 0.3) or merging(k, s) else 0  # a funnel carries no drawn traffic: cars squeezed into narrowing lanes pile up; nor does a stretch that lies in a wider road
-            ribbon(ov_ if lf is None else st, c, wr, mat, height(c[:, 0], c[:, 1]), info | (64 if plain else 0) | tp, cap=cap, along0=float(s[0]) + ALONG.get(k, 0.0), lay=True, lift=lf, level=None if lf is None else level_of(c, ws, lf), gap=None if lf is None or cl > 5 else others(c, wr, height(c[:, 0], c[:, 1]) + lf, own=k, within=0.6))
+            ribbon(ov_ if lf is None else st, c, wr, mat, height(c[:, 0], c[:, 1]), info | (64 if plain else 0) | tp | (72 if xw else 0), cap=cap, along0=float(s[0]) + ALONG.get(k, 0.0), lay=True, lift=lf, level=None if lf is None else level_of(c, ws, lf), gap=None if lf is None or cl > 5 else others(c, wr, height(c[:, 0], c[:, 1]) + lf, own=k, within=0.6))
     for k in rn_tree.query(bx.buffer(40), predicate='intersects'):
         g, kd, w = RUN[k]
         if kd == 'taxiway':
@@ -991,7 +1026,7 @@ def ground_tile(tx, ty):
             if (tag, k) not in PROF or (tag == 'r' and k in BESIDE): continue
             s, p, z = PROF[(tag, k)]; m = p[len(p) // 2]
             if not (x0 <= m[0] < x0 + TILE and n0 <= m[1] < n0 + TILE): continue
-            if tag == 'r': w, mat, info = width_along(k, s), ROADS[k][2], min(ROADS[k][7], 15) | (16 if ROADS[k][6] else 0) | (32 if ROADS[k][9] else 0); cl = ROADS[k][1]
+            if tag == 'r': w, mat, info = width_along(k, s), ROADS[k][2], min(ROADS[k][7], 7) | (16 if ROADS[k][6] else 0) | (32 if ROADS[k][9] else 0); cl = ROADS[k][1]
             else: w, mat, info, cl = 3.6, MAT['rail'], 0, 2
             sw_ = cl in (2, 3, 4, 5) and tag == 'r' and not ROADS[k][9]; a0 = ALONG.get(k, 0.0) if tag == 'r' else 0.0
             hug = np.clip(1.5 - (z - surface(p[:, 0], p[:, 1]) - lift_at(p[:, 0], p[:, 1], tangents(p)) * (cl <= 5)) / 0.8, 0, 1) if HAG is not None else None  # low over the land or the road it meets
@@ -1030,7 +1065,7 @@ def far_tile(tx, ty):
         for p in clip_lines(g.simplify(4), bx):
             c = densify(shapely.get_coordinates(p)[:, :2], 125); z = height(c[:, 0], c[:, 1])
             if ('r', k) in PROF: s, pp, zz = PROF[('r', k)]; z = np.maximum(z, np.interp([shapely.line_locate_point(g, shapely.points(q)) for q in c], s, zz))
-            ribbon(ov_, c, w + (2.5 if cl < 4 else 1.0), mat, z, min(nl, 15) | (16 if one else 0), cap=False)
+            ribbon(ov_, c, w + (2.5 if cl < 4 else 1.0), mat, z, min(nl, 7) | (16 if one else 0), cap=False)
     for k in rl_tree.query(bx, predicate='intersects'):
         if RAILS[k][0].length < 40 or RAILS[k][5]: continue
         for p in clip_lines(RAILS[k][0].simplify(4), bx): c = densify(shapely.get_coordinates(p)[:, :2], 125); ribbon(ov_, c, 4, MAT['rail'], height(c[:, 0], c[:, 1]), 0, cap=False)
