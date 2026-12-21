@@ -258,6 +258,24 @@ def level_overpasses(rows):
         CROSSINGS.extend(pts)
         for i in ks: rows[i] = rows[i][:3] + (False,) + rows[i][4:5] + ('0',) + rows[i][6:]
     return rows
+# The real road surface, where a city has it (misc/roadsurf.pkl, see cities/new-haven/bake/fetch_roads.py): the outline of
+# every carriageway as surveyed, with its true kerbs, corners and islands. It is laid down as asphalt before the strips
+# (ground_tile), and each street's strip, which carries the lane lines and the traffic, is made as wide as the real road
+# is there, so the strip lies inside the surveyed outline and that outline is what shows. FIT lists the streets fitted.
+REAL = REAL_T = KERB_T = None; FIT = set()
+if os.path.exists(GEO + '/misc/roadsurf.pkl'):
+    _rs = pickle.load(open(GEO + '/misc/roadsurf.pkl', 'rb')); REAL = shapely.from_wkb(_rs['road']); REAL_T = STRtree(REAL); KERB_T = STRtree(shapely.from_wkb(_rs['kerb'])); del _rs
+def fitted(g, n, w, c, link):
+    """The width of a street's strip, fitted to the real road: twice the distance from its middle line to the nearest
+    kerb, taken low (the mapped line seldom runs down the exact middle), never under 2.7 m a lane, and no wider than the
+    rule allows plus a fifth. None where the real surface does not cover the street."""
+    if REAL is None or g.length < 10: return None
+    sd = np.arange(4.0, g.length - 3.9, 8.0); pts = shapely.line_interpolate_point(g, sd if len(sd) else np.array([g.length / 2]))
+    ins = np.zeros(len(pts), bool); ins[REAL_T.query(pts, predicate='within')[0]] = True
+    if ins.sum() < max(1, 0.6 * len(pts)): return None
+    _, d = KERB_T.query_nearest(pts[ins], max_distance=30.0, return_distance=True, all_matches=False)
+    if len(d) < max(1, 0.5 * ins.sum()): return None
+    lo = min(w, max(2.6, n * 2.7)); return float(np.clip(2 * np.percentile(d, 30) - 0.3, lo, max(lo, w if (c <= 1 or link) else w * 1.2)))
 ROADS = []
 for g, c, link, br, tn, ly, name, ln, ow, svc, ref, sw, hw, ms, lit in joined(level_overpasses(L['road'])):
     if tn or g.geom_type != 'LineString' or g.length < 0.05: continue
@@ -275,13 +293,16 @@ for g, c, link, br, tn, ly, name, ln, ow, svc, ref, sw, hw, ms, lit in joined(le
     try: lyr = int(float(ly))
     except Exception: lyr = 0
     if hw == 'footway' and g.length < 4: continue
+    if c <= 5 and not br:
+        wf = fitted(g, n, w, c, link)
+        if wf is not None: w = wf; FIT.add(len(ROADS))
     ROADS.append((g, c, MAT[mat], w, br, lyr, one, n, name, link, lit))
 rd_tree = STRtree([r[0] for r in ROADS])
 RAILS = [(g, k, br, tn, n, s) for g, k, br, tn, ly, n, s, u in L['rail'] if not tn]
 rl_tree = STRtree([r[0] for r in RAILS])
 RUN = [(g, k, (float(w) if w.replace('.', '').isdigit() else (45 if k == 'runway' else 22))) for g, k, r, w in L['runway']]
 rn_tree = STRtree([r[0] for r in RUN])
-log('roads', len(ROADS), 'rails', len(RAILS), 'runways', len(RUN))
+log('roads', len(ROADS), 'rails', len(RAILS), 'runways', len(RUN), '| streets fitted to the real road surface:', len(FIT))
 
 # Where streets meet, each is still a strip of its own laid over the others, so lane lines would run on through the
 # crossing. PLAIN lists, for each street, the stretches along it (in metres) that lie under a junction and are drawn as
@@ -925,11 +946,25 @@ def ground_tile(tx, ty):
         for p in clip_lines(g, bxr):
             c = densify(shapely.get_coordinates(p)[:, :2], STEP); s0 = float(shapely.line_locate_point(g, shapely.points(c[0]))); yield c, s0
     P = {k: [sec for c, s0 in pieces(k) for sec in sections(k, c, s0)] for k in surf}
+    if REAL is not None:
+        hit = REAL_T.query(bx.buffer(4), predicate='intersects')
+        if len(hit):
+            real = shapely.union_all(REAL[hit]); lim = bx if seen_land is None else shapely.intersection(bx, seen_land)
+            near = lambda ks, pad: shapely.union_all([shapely.intersection(ROADS[k][0], bx.buffer(40)).buffer(ROADS[k][3] / 2 + pad) for k in ks] or [Polygon()])
+            # a pavement along the real kerb of every fitted street that has one, then the road itself: plain asphalt in
+            # the colour of a side street, and over that in the colour of the avenues and highways near them
+            pv = [k for k in surf if k in FIT and ROADS[k][1] in (2, 3, 4, 5) and not ROADS[k][9]]
+            if pv: drape(ov_, shapely.intersection(shapely.difference(shapely.intersection(real.buffer(1.8, quad_segs=2), near(pv, 6.0)), real), lim), cells, ct, MAT['sidewalk'], height)
+            drape(ov_, shapely.intersection(real, lim), cells, ct, MAT['street'], height, rnd=192)  # 192: no lines, no traffic
+            for name_, cls_ in (('avenue', (2, 3)), ('highway', (0, 1))):
+                ks = [k for k in surf if ROADS[k][1] in cls_ and k in FIT]
+                if ks: drape(ov_, shapely.intersection(shapely.intersection(real, near(ks, 9.0)), lim), cells, ct, MAT[name_], height, rnd=192)
     for k in surf:
         _, cl, mat, w, _, _, one, nl, _, link, _ = ROADS[k]
         if cl in (2, 3, 4, 5) and not link:
             for c, s, plain, cap in P[k]:
                 lf = raised(c, cl); wr = width_along(k, s); ws = wr + (3.6 if cl < 5 else 2.6)
+                if lf is None and k in FIT: continue  # its pavement runs along the real kerb, laid above
                 if lf is None: ribbon(ov_, c, ws, MAT['sidewalk'], height(c[:, 0], c[:, 1]), cap=cap, lay=True); continue
                 oth = others(c, ws, height(c[:, 0], c[:, 1]) + lf, own=k)
                 ribbon(st, c, ws, MAT['sidewalk'], height(c[:, 0], c[:, 1]), cap=cap, lay=True, lift=lf, level=level_of(c, ws, lf) - 0.08, hole=under(c, wr, oth), gap=oth)  # a step under its road
