@@ -277,9 +277,14 @@ def fitted(g, n, w, c, link):
     if len(d) < max(1, 0.5 * ins.sum()): return None
     lo = min(w, max(2.6, n * 2.7)); return float(np.clip(2 * np.percentile(d, 30) - 0.3, lo, max(lo, w if (c <= 1 or link) else w * 1.2)))
 ROADS = []
+# roundabouts run one way, in the direction the map draws them, whether or not their streets say so
+_f = GEO + '/osm/marks.pkl'; ROUND = [shapely.linestrings(np.array(q)) for q in (pickle.load(open(_f, 'rb')).get('round', []) if os.path.exists(_f) else []) if len(q) > 1]
+ROUND_B = shapely.union_all([q.buffer(0.6) for q in ROUND]) if ROUND else None
+if ROUND_B is not None: shapely.prepare(ROUND_B)
+def on_round(g): return ROUND_B is not None and ROUND_B.intersects(g) and shapely.intersection(g, ROUND_B).length > 0.9 * g.length
 for g, c, link, br, tn, ly, name, ln, ow, svc, ref, sw, hw, ms, lit in joined(level_overpasses(L['road'])):
     if tn or g.geom_type != 'LineString' or g.length < 0.05: continue
-    one = ow in ('yes', '1', '-1')
+    one = ow in ('yes', '1', '-1') or on_round(g)
     d = 1 if link else (DEFL[c] if (not one or c in (0,)) else max(1, DEFL[c] - (1 if c > 3 else 0)))
     n = lanes(ln, d); w = n * WIDTH[c]
     if c == 5: w = max(w, 4.8 if one else 6.4); w += 1.4 if not one else 1.8
@@ -463,10 +468,16 @@ def _crossings():
             ll = float(RS[k][0][-1]); sx = float(shapely.line_locate_point(ROADS[k][0], pt))
             if len(ks) == 2 and 1.5 < sx < ll - 1.5: break  # two streets crossing here, rather than one street in two pieces
         else:
-            for k in ks:
-                ll = float(RS[k][0][-1]); sx = float(shapely.line_locate_point(ROADS[k][0], pt)); a, b = max(0.0, sx - 1.5), min(ll, sx + 1.5)
-                if b - a > 0.4: XW.setdefault(k, []).append((a, b))
-            n += 1
+            # where the street is in two pieces that meet at the crossing, the whole of it goes on one of them: the two
+            # differ in width and centre, and half the bars on each reads as two crossings. The piece that is not under
+            # a junction is preferred, since a crossing lies outside the junction's box.
+            def cand(k):
+                ll = float(RS[k][0][-1]); sx = float(shapely.line_locate_point(ROADS[k][0], pt))
+                if len(ks) == 1: a, b = max(0.0, sx - 1.5), min(ll, sx + 1.5)
+                else: a, b = (0.0, min(ll, 3.0)) if sx < ll / 2 else (max(0.0, ll - 3.0), ll)
+                m = (a + b) / 2; return (any(p0 <= m <= p1 for p0, p1 in PLAIN.get(k, ())), -(b - a)), k, a, b
+            _, k, a, b = min(cand(k) for k in ks)
+            if b - a > 1.0: XW.setdefault(k, []).append((a, b)); n += 1
     return n
 log('painted crossings', _crossings(), 'on', len(XW), 'streets')
 def xsplit(k, c, s):
@@ -1007,6 +1018,7 @@ def ground_tile(tx, ty):
         for c, s, plain, cap, xw in ((c, s, plain, (cap[0] and fi, cap[1] and la), xw) for c_, s_, plain, cap in P[k] for c, s, xw, fi, la in xsplit(k, c_, s_)):
             lf = raised(c, cl, k, s); wr = width_along(k, s); ws = wr + ((3.6 if cl < 5 else 2.6) if cl in (2, 3, 4, 5) and not link else 0.0)
             # 72 below: 8 paints a crossing's bars, 64 keeps the lane lines from running through them
+            if xw and isinstance(wr, np.ndarray): wr = float(wr.mean())  # bars are ruled across the width: one width, or they wave
             tp = 128 if (isinstance(wr, np.ndarray) and float(np.ptp(wr)) > 0.3) or merging(k, s) else 0  # a funnel carries no drawn traffic: cars squeezed into narrowing lanes pile up; nor does a stretch that lies in a wider road
             ribbon(ov_ if lf is None else st, c, wr, mat, height(c[:, 0], c[:, 1]), info | (64 if plain else 0) | tp | (72 if xw else 0), cap=cap, along0=float(s[0]) + ALONG.get(k, 0.0), lay=True, lift=lf, level=None if lf is None else level_of(c, ws, lf), gap=None if lf is None or cl > 5 else others(c, wr, height(c[:, 0], c[:, 1]) + lf, own=k, within=0.6))
     for k in rn_tree.query(bx.buffer(40), predicate='intersects'):
@@ -1327,11 +1339,12 @@ def measured_roofs(tx, ty):
     (see cities/new-haven/bake/fetch_roofs.py): each is (footprint as WKB, roof points, roof triangles, roof edges that need a
     wall under them, roof top), in metres above the building's own ground. A model belongs to the footprint it overlaps most.
     Returns ({footprint: its models}, the footprints to leave out because a neighbour's model already covers them,
-    models that no footprint claims and whose middle is in this tile)."""
+    models that no footprint claims and whose middle is in this tile, {footprint: the tallest model on a footprint the
+    models cover only in part}, whether the survey has models for this tile at all)."""
     f = f'{GEO}/roofs/{tx}_{ty}.pkl'
-    if not os.path.exists(f): return {}, set(), []
+    if not os.path.exists(f): return {}, set(), [], {}, False
     recs = pickle.load(open(f, 'rb'))
-    if not recs: return {}, set(), []
+    if not recs: return {}, set(), [], {}, False
     fps = shapely.from_wkb([r[0] for r in recs]); fa = shapely.area(fps)
     cand = np.array([j for dx in (-1, 0, 1) for dy in (-1, 0, 1) for j in BYT.get((tx + dx, ty + dy), []) if BAREA[j] >= 12], dtype=int)
     best, pairs = {}, []
@@ -1356,7 +1369,12 @@ def measured_roofs(tx, ty):
     skip = {j for j, o in covd.items() if j not in use and o >= 0.6 * BAREA[j]}
     x0, n0 = tx * TILE, ty * TILE; cen = shapely.get_coordinates(shapely.centroid(fps))
     extra = [recs[m] for m in range(len(recs)) if best.get(m, (0.0, -1))[0] < 0.1 * fa[m] and fa[m] >= 20 and x0 <= cen[m, 0] < x0 + TILE and n0 <= cen[m, 1] < n0 + TILE]
-    return use, skip, extra
+    # A footprint the survey's models cover only in part keeps its one-height shape, but is not taller than they are: a
+    # garage under a tree is then not pushed up to the height of the tree's crown.
+    top = {}
+    for m, j, o in pairs:
+        if j not in use and cov[j] >= 0.25 * BAREA[j]: top[j] = max(top.get(j, 0.0), float(recs[m][4]))
+    return use, skip, extra, top, True
 def roof_mesh(V, T, Wl, z0, below=4.0):
     """Triangles for one measured roof standing on ground z0: the roof itself, and a wall under each of its open edges
     (Wl: pairs of roof points). A wall shares its top points with the roof and has one point at its foot under each."""
@@ -1383,7 +1401,7 @@ def building_tile(tx, ty):
         info.append([round((x_0 - ox) * 4), round((n_0 - on) * 4), round((x_1 - ox) * 4), round((n_1 - on) * 4), round(z0 * 4), round(top * 4), k])
 
     ks = BYT.get((tx, ty), [])
-    RUSE, RSKIP, REXTRA = measured_roofs(tx, ty)
+    RUSE, RSKIP, REXTRA, RTOP, RHAS = measured_roofs(tx, ty)
     for _, V_, T_, W_, top_ in REXTRA:  # a building the survey has and the footprints do not
         x, n = float(V_[:, 0].mean()), float(V_[:, 1].mean()); z0 = float(height(V_[:, 0], V_[:, 1]).min()); r = rnd01(x, n); A_ = V_[T_.astype('i8')]
         sty = STY[style(hood_at(x, n), top_, 0.5 * float(np.abs((A_[:, 1, 0] - A_[:, 0, 0]) * (A_[:, 2, 1] - A_[:, 0, 1]) - (A_[:, 1, 1] - A_[:, 0, 1]) * (A_[:, 2, 0] - A_[:, 0, 0])).sum()), '', '', r)]
@@ -1408,6 +1426,11 @@ def building_tile(tx, ty):
         if h is None and floors: h = float(floors) * 3.2 + 1.2
         if not tagged:  # a measured roof beats a height worked out from floors or from a picture; a height someone wrote down stays
             m_ = roof(g)
+            if m_ and k in RTOP: m_ = min(m_, RTOP[k] * 1.15 + 0.8)
+            elif m_ and RHAS and k not in RUSE and BAREA[k] < 400 and m_ > np.interp(BAREA[k], [12, 45, 90, 200, 400], [6.5, 9.5, 12, 13.5, 15]):
+                # The survey modelled the buildings here and not this one, and it reads taller than 99 in 100 measured buildings
+                # of its size: that is a tree over a shed or a garage. It gets the usual height for its size instead.
+                m_ = float(np.interp(BAREA[k], [12, 45, 90, 200, 400], [3.4, 5.2, 7.0, 7.6, 7.8]))
             if m_: h = m_
         hood = hood_at(x, n)
         if h is None:
@@ -1532,6 +1555,80 @@ def run(job):
     try: return k, {'g': ground_tile, 'f': far_tile, 'b': building_tile}[k](tx, ty)
     except Exception: print('ERR', job, traceback.format_exc()[-900:], flush=True); return k, None
 
+def drive_graph():
+    """The streets as a graph for the simulated cars: where each one runs, how high, how many lanes, and which junctions
+    have signals. Written as drive.json: nodes as [x, z, signal] and edges as [from, to, class, lanes, one way, width,
+    stop signs at its ends, points as x, y, z], all in decimetres, x east and z south as the page draws them."""
+    key = lambda p: (round(float(p[0]), 1), round(float(p[1]), 1)); nid, nodes, edges, deg = {}, [], [], collections.Counter()
+    def node(p):
+        k = key(p)
+        if k not in nid: nid[k] = len(nodes); nodes.append([float(p[0]), float(p[1]), 0])
+        return nid[k]
+    eg = []; use = collections.Counter(); rt_round = STRtree(ROUND) if ROUND else None; nring, nrev = [0], [0]
+    ok = lambda r: r[1] <= 5 and r[0].geom_type == 'LineString' and r[0].length >= 3
+    for r in ROADS:
+        if ok(r): use.update({key(p) for p in shapely.get_coordinates(r[0])[:, :2]})
+    for k, r in enumerate(ROADS):
+        g, cl, _, w, br, _, one, nl, _, link, _ = r
+        if not ok(r): continue
+        c0 = shapely.get_coordinates(g)[:, :2]; s0 = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(c0, axis=0).T))])
+        # a street is cut wherever another one shares a point with it: those are its junctions, and cars turn there
+        cut = [0] + [i for i in range(1, len(c0) - 1) if use[key(c0[i])] > 1] + [len(c0) - 1]
+        for i0, i1 in zip(cut[:-1], cut[1:]):
+            if s0[i1] - s0[i0] < 0.5: continue
+            c = densify(c0[i0:i1 + 1], 20.0); sd = s0[i0] + np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(c, axis=0).T))])
+            if ('r', k) in PROF: s_, _, z_ = PROF[('r', k)]; y = np.interp(sd, s_, z_) + 0.05
+            else: y = height(c[:, 0], c[:, 1]) + lift_at(c[:, 0], c[:, 1], tangents(c)) + LAY
+            ring = False
+            if ROUND and len(c) > 1:
+                seg = shapely.linestrings(c)
+                if on_round(seg):
+                    ring = True; m0, m1 = shapely.line_interpolate_point(seg, [0.4, 0.6], normalized=True); j = int(rt_round.nearest(shapely.centroid(seg)))
+                    s_a, s_b = float(shapely.line_locate_point(ROUND[j], m0)), float(shapely.line_locate_point(ROUND[j], m1))
+                    if s_b < s_a and s_a - s_b < 0.5 * ROUND[j].length: c = c[::-1]; y = y[::-1]; nrev[0] += 1
+                    nring[0] += 1
+            a, b = node(c[0]), node(c[-1]); deg[a] += 1; deg[b] += 1
+            edges.append([a, b, int(cl), int(max(1, min(nl, 7))), int(bool(one) or ring), int(round(float(w) * 10)), 0, np.column_stack([c[:, 0], y, -c[:, 1]])]); eg.append(shapely.linestrings(c))
+    f = GEO + '/osm/marks.pkl'; M = pickle.load(open(f, 'rb')) if os.path.exists(f) else {'signal': [], 'stop': []}
+    xy = np.array([n[:2] for n in nodes]); big = np.array([i for i in range(len(nodes)) if deg[i] >= 3]); nsig = nstop = 0
+    if len(big) and M['signal']:
+        d, j = cKDTree(xy[big]).query(np.array(M['signal']))
+        for dd, jj in zip(d, j):
+            if dd < 30 and not nodes[big[jj]][2]: nodes[big[jj]][2] = 1; nsig += 1
+    if M['stop'] and eg:
+        et = STRtree(eg)
+        for x, n, _ in M['stop']:
+            pt = shapely.points(x, n)
+            for i in et.query(pt.buffer(1.0), predicate='intersects'):
+                sx = float(shapely.line_locate_point(eg[i], pt)); ll = eg[i].length
+                if sx < min(40.0, ll / 2): edges[i][6] |= 1; nstop += 1
+                elif ll - sx < min(40.0, ll / 2): edges[i][6] |= 2; nstop += 1
+    # A city may know better than the map who stops where: misc/approaches.pkl lists the last metres of each street before a
+    # junction with what its traffic faces there (1 nothing, 2 stop sign, 3 yield sign, 4 signal). Each is pinned to the
+    # street it lies along and to the nearer end of it; a junction the list covers has a signal only if the list says so.
+    ctl = [[0, 0] for _ in edges]; f = GEO + '/misc/approaches.pkl'; nap = 0
+    if os.path.exists(f) and eg:
+        et = STRtree(eg); seen = {}
+        for x0, y0, x1, y1, code, *_ in pickle.load(open(f, 'rb')):
+            m = shapely.points((x0 + x1) / 2, (y0 + y1) / 2); dx, dy = x1 - x0, y1 - y0; dl = math.hypot(dx, dy) or 1.0; best, bi, bs = 9.0, -1, 0.0
+            for i in et.query(m.buffer(9.0), predicate='intersects'):
+                d = float(shapely.distance(eg[i], m))
+                if d >= best: continue
+                sx = float(shapely.line_locate_point(eg[i], m)); pa, pb = shapely.get_coordinates(shapely.line_interpolate_point(eg[i], [max(0.0, sx - 3), min(eg[i].length, sx + 3)]))
+                tl = math.hypot(*(pb - pa)) or 1.0
+                if abs(((pb[0] - pa[0]) * dx + (pb[1] - pa[1]) * dy) / (tl * dl)) > 0.8: best, bi, bs = d, int(i), sx
+            if bi < 0: continue
+            ll = eg[bi].length; end = 0 if bs < ll / 2 else 1
+            if (bs if end == 0 else ll - bs) > 60: continue
+            ctl[bi][end] = int(code); nd = edges[bi][end]; seen.setdefault(nd, set()).add(int(code)); nap += 1
+        for nd, codes in seen.items():
+            if deg[nd] >= 3: nodes[nd][2] = 1 if 4 in codes else 0
+        log('junction approaches placed', nap, 'at', len(seen), 'junctions;', sum(1 for nd, c in seen.items() if 4 in c and deg[nd] >= 3), 'with signals')
+    q = lambda v: int(round(float(v) * 10))
+    out = {'n': [[q(x), q(-n), s_] for x, n, s_ in nodes], 'e': [e[:7] + [[q(v) for v in e[7].ravel()], c] for e, c in zip(edges, ctl)]}
+    json.dump(out, open(f'{OUT}/drive.json', 'w'), separators=(',', ':'))
+    log('drive graph', len(nodes), 'nodes', len(edges), 'streets', nsig, 'signals', nstop, 'stop signs', nring[0], 'roundabout pieces', nrev[0], 'turned round')
+
 if __name__ == '__main__':
     banks = []  # roads lifted near bridges, so that buses ride them too
     if APP['tree'] is not None:
@@ -1544,6 +1641,7 @@ if __name__ == '__main__':
             q = shapely.get_coordinates(shapely.line_interpolate_point(r[0], np.linspace(0, r[0].length, max(2, int(r[0].length / 8) + 1)))); lf = lift_at(q[:, 0], q[:, 1], tangents(q))
             if float(lf.max()) > 0.3: banks.append(('t', q, height(q[:, 0], q[:, 1]) + lf + LAY))
     pickle.dump([(k[0], v[1], v[2]) for k, v in PROF.items() if k[0] == 't' or ROADS[k[1]][1] <= 5] + banks, open(GEO + '/ras/decks.pkl', 'wb'))  # for shapes.py: route lines ride the decks of roads and railways
+    drive_graph()
     jobs = []
     rng = [(tx, ty) for tx in range(TX0, TX1 + 1) for ty in range(TY0, TY1 + 1)]
     if ONLY == 'core': rng = [(x, y) for x, y in rng if -14 <= x <= 14 and -12 <= y <= 12]

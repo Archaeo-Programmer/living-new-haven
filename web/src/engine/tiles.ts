@@ -35,7 +35,7 @@ export class City {
   private have: Record<string, Set<string>> = {};
   private tiles = new Map<string, Tile>();
   private queue: Tile[] = []; private inflight = 0; private ready: (() => void)[] = [];
-  private mats = { base: groundMaterial('base'), overlay: groundMaterial('overlay'), structure: groundMaterial('structure'), far: groundMaterial('far'), farov: groundMaterial('faroverlay'), bld: buildingMaterial(false), bldFar: buildingMaterial(true), water: waterMaterial('inland'), waterFar: waterMaterial('far'), sea: waterMaterial('sea') };
+  private mats = { base: groundMaterial('base'), overlay: groundMaterial('overlay'), structure: groundMaterial('structure'), overlayCars: groundMaterial('overlay', true), structureCars: groundMaterial('structure', true), far: groundMaterial('far'), farov: groundMaterial('faroverlay'), bld: buildingMaterial(false), bldFar: buildingMaterial(true), water: waterMaterial('inland'), waterFar: waterMaterial('far'), sea: waterMaterial('sea') };
   private treeGeo = [treeGeometry(1), treeGeometry(0)];
   quality = 1; showTrees = true; frame = 0; /** counts tiles built, so dependants know the city changed */ built = 0; sea!: THREE.Mesh; loadedOnce = false; pending = 0;
   casters: THREE.Object3D[] = []; /** street lamps, for the water to reflect */ lights: THREE.Object3D[] = [];
@@ -87,8 +87,8 @@ export class City {
     if (t.kind === 'g') {
       if (s.bp) add(new THREE.Mesh(geom(s.bp, s.ba, s.bi, R), this.mats.base), 0);
       if (s.wp) { add(new THREE.Mesh(geom(s.wp, s.wa, s.wi, R), this.mats.water), 4); (t as any).wet = Math.abs(this.height(t.cx, t.cz) - 2) < 6; }
-      if (s.op) add(new THREE.Mesh(geom(s.op, s.oa, s.oi, R), this.mats.overlay), 1);
-      if (s.sp) add(new THREE.Mesh(geom(s.sp, s.sa, s.si, R + 500), this.mats.structure), 6, true);
+      if (s.op) { const g = geom(s.op, s.oa, s.oi, R); add(new THREE.Mesh(g, this.mats.overlay), 1); add(new THREE.Mesh(g, this.mats.overlayCars), 2); }
+      if (s.sp) { const g = geom(s.sp, s.sa, s.si, R + 500); add(new THREE.Mesh(g, this.mats.structure), 6, true); add(new THREE.Mesh(g, this.mats.structureCars), 7); }
     } else if (t.kind === 'f') {
       if (s.bp) { const o = new THREE.Mesh(geom(s.bp, s.ba, s.bi, R), this.mats.far); masked(o, 'gmask'); add(o, 0); }
       if (s.wp) { const o = new THREE.Mesh(geom(s.wp, s.wa, s.wi, R), this.mats.waterFar); masked(o, 'gmask'); add(o, 4); }

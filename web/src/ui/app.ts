@@ -147,7 +147,7 @@ export class App {
         r.h?.[3] ? this.row('By', r.h[3]) : null,
         r.h?.[5] ? this.row('Listed', r.h[5]) : null]]);
       parts.push([e ? 'Energy and plans' : 'Plans', [
-        e && (e[3] != null || e[2] != null) ? this.row('Energy', [e[3] != null ? `${n(e[3])} t CO₂e${e[0] ? ` in ${e[0]}` : ''}` : null, e[2] != null ? `${e[2]} kBtu per sq ft` : null, e[4] ? `Energy Star ${e[4]}` : null].filter(Boolean).join(' · ')) : null,
+        e && (e[3] != null || e[2] != null) ? this.row(s.recMeta?.estimated?.includes('e') ? 'Energy, estimated' : 'Energy', [s.recMeta?.estimated?.includes('e') && e[2] != null && r.s ? `about ${n(Math.round(e[2] * r.s / 1000))} million Btu a year` : null, e[3] != null ? `${n(e[3])} t CO₂e${e[0] ? ` in ${e[0]}` : ''}` : null, e[2] != null ? `${e[2]} kBtu per sq ft` : null, e[4] ? `Energy Star ${e[4]}` : null].filter(Boolean).join(' · ')) : null,
         d ? this.row(/complete/i.test(d[1]) ? 'Project' : 'Planned', h('span', {}, link(d[0], d[2]), [d[1] ? `, ${d[1].toLowerCase()}` : '', d[3] ? `, ${n(d[3])} homes` : '', d[4] ? `, ${areaSqFt(d[4])}` : ''].join(''))) : null]]);
     }
     const src = r && s.recMeta?.sources ? [...new Set((['y', 'e', 'l', 'd', 'h'] as const).filter((k) => (k === 'y' ? true : r[k])).map((k) => s.recMeta!.sources![k]).filter(Boolean))] : [];

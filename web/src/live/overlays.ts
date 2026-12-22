@@ -9,7 +9,7 @@ import { LAYERS, addLayer, type Layer } from './layers.ts';
  * They are drawn over the city and show through it: most of them are under the ground or not there yet. Lines are a few
  * pixels wide whatever the distance, with a faint wider band behind, since a hairline is lost against streets and roofs.
  */
-interface OverlayInfo { id: string; name: string; color: string; group?: Layer['group']; note?: string }
+interface OverlayInfo { id: string; name: string; color: string; group?: Layer['group']; note?: string; /** shown from the start, where the city says so */ on?: boolean }
 
 export class Overlays {
   private objs = new Map<string, THREE.Object3D | 'loading'>(); private v = '';
@@ -19,7 +19,7 @@ export class Overlays {
   async load(): Promise<boolean> {
     try {
       const r = await fetch('/city/o/meta.json', { priority: 'low' }); if (!r.ok) return false; const m = (await r.json()) as { v: string; overlays: OverlayInfo[] }; this.v = m.v;
-      for (const o of m.overlays) addLayer({ id: 'o:' + o.id, name: o.name, group: o.group ?? 'Under the city', on: false, icon: 'dot', color: /^#[0-9a-f]{6}$/i.test(o.color) ? o.color : '#c9a23f', far: 99, note: o.note, overlay: o.id });
+      for (const o of m.overlays) addLayer({ id: 'o:' + o.id, name: o.name, group: o.group ?? 'Under the city', on: !!o.on, icon: 'dot', color: /^#[0-9a-f]{6}$/i.test(o.color) ? o.color : '#c9a23f', far: 99, note: o.note, overlay: o.id });
       return m.overlays.length > 0;
     } catch { return false; }
   }

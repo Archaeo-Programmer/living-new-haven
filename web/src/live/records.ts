@@ -16,7 +16,7 @@ export interface BuildingRecord {
   /** development project: name, status, link, homes, sq ft, year approved */ d?: [string, string, string | null, number | null, number | null, number | null];
   /** a structure here that Wikipedia knows: Wikidata id, name, has an article, has a picture */ wk?: [string, string, number, number];
 }
-export interface RecordsMeta { v: string; built?: string; by?: string; /** the assessment year */ year?: number; sources?: Record<string, string>; links?: Record<string, string> }
+export interface RecordsMeta { v: string; built?: string; by?: string; /** the assessment year */ year?: number; sources?: Record<string, string>; /** parts of a record that are estimates, by key: the card says so */ estimated?: string[]; links?: Record<string, string> }
 interface TileRecords { p: BuildingRecord[]; b: number[] }
 
 let meta: Promise<RecordsMeta | null> | undefined;

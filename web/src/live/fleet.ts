@@ -15,6 +15,45 @@ export class Path {
   }
   project(x: number, z: number, hint = -1): [number, number] { let bd = Infinity, bs = 0; const p = this.p; for (let i = 0; i < this.n - 1; i++) { const ax = p[i * 4], az = p[i * 4 + 1], dx = p[i * 4 + 4] - ax, dz = p[i * 4 + 5] - az, l2 = dx * dx + dz * dz || 1, t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / l2)), ex = ax + dx * t - x, ez = az + dz * t - z, s = this.s[i] + Math.sqrt(l2) * t; let d = ex * ex + ez * ez; if (hint >= 0) d += Math.min(400, Math.abs(s - hint)) * 4; if (d < bd) { bd = d; bs = s; } } return [bs, Math.sqrt(bd)]; }
 }
+/** The street network, for a bus or shuttle reported away from its route line: it is drawn along streets to its next reported place, never straight across a block. */
+export class Streets {
+  private NX: Float32Array; private NZ: Float32Array; private E: { a: number; b: number; one: boolean; p: Float32Array; s: Float32Array; L: number }[] = []; private adj: number[][]; private grid = new Map<number, number[]>();
+  constructor(d: { n: number[][]; e: any[][] }) {
+    const n = d.n.length; this.NX = new Float32Array(n); this.NZ = new Float32Array(n); this.adj = Array.from({ length: n }, () => []); d.n.forEach((q, i) => { this.NX[i] = q[0] / 10; this.NZ[i] = q[1] / 10; });
+    d.e.forEach((q, i) => {
+      const p = Float32Array.from(q[7] as number[], (v) => v / 10), m = p.length / 3, s = new Float32Array(m); for (let k = 1; k < m; k++) s[k] = s[k - 1] + Math.hypot(p[k * 3] - p[k * 3 - 3], p[k * 3 + 2] - p[k * 3 - 1]);
+      const e = { a: q[0] as number, b: q[1] as number, one: !!q[4], p, s, L: s[m - 1] }; this.E.push(e); this.adj[e.a].push(i * 2); this.adj[e.b].push(i * 2 + 1);
+      const seen = new Set<number>(); for (let k = 0; k < m; k++) { const key = Math.floor(p[k * 3] / 80) * 8192 + Math.floor(p[k * 3 + 2] / 80); if (seen.has(key)) continue; seen.add(key); let c = this.grid.get(key); if (!c) this.grid.set(key, (c = [])); c.push(i); }
+    });
+  }
+  /** nearest street to a point: [street, metres along it, metres away] */
+  near(x: number, z: number, reach = 90): [number, number, number] | null {
+    let be = -1, bs = 0, bd = reach * reach; const cx = Math.floor(x / 80), cz = Math.floor(z / 80);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const ei of this.grid.get((cx + i) * 8192 + cz + j) ?? []) { const e = this.E[ei], p = e.p; for (let k = 0; k < e.s.length - 1; k++) { const ax = p[k * 3], az = p[k * 3 + 2], dx = p[k * 3 + 3] - ax, dz = p[k * 3 + 5] - az, l2 = dx * dx + dz * dz || 1, t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / l2)), ex = ax + dx * t - x, ez = az + dz * t - z, dd = ex * ex + ez * ez; if (dd < bd) { bd = dd; be = ei; bs = e.s[k] + Math.sqrt(l2) * t; } } }
+    return be < 0 ? null : [be, bs, Math.sqrt(bd)];
+  }
+  private piece(out: number[], ei: number, s0: number, s1: number) {
+    const e = this.E[ei], p = e.p, m = e.s.length, pt = (s: number) => { let k = 0; while (k < m - 2 && e.s[k + 1] < s) k++; const t = (s - e.s[k]) / (e.s[k + 1] - e.s[k] || 1); out.push(p[k * 3] + (p[k * 3 + 3] - p[k * 3]) * t, p[k * 3 + 2] + (p[k * 3 + 5] - p[k * 3 + 2]) * t, p[k * 3 + 1] + (p[k * 3 + 4] - p[k * 3 + 1]) * t + 0.25, 0); };
+    pt(s0); if (s1 >= s0) { for (let k = 0; k < m; k++) if (e.s[k] > s0 + 0.5 && e.s[k] < s1 - 0.5) out.push(p[k * 3], p[k * 3 + 2], p[k * 3 + 1] + 0.25, 0); } else for (let k = m - 1; k >= 0; k--) if (e.s[k] < s0 - 0.5 && e.s[k] > s1 + 0.5) out.push(p[k * 3], p[k * 3 + 2], p[k * 3 + 1] + 0.25, 0); pt(s1);
+  }
+  /** the way along streets from one place to another, one-way streets kept; null when neither end is on a street or the way round is far longer than the move */
+  route(x0: number, z0: number, x1: number, z1: number): Path | null {
+    const A = this.near(x0, z0), B = this.near(x1, z1); if (!A || !B) return null; const [ea, sa] = A, [eb, sb] = B, Ea = this.E[ea], Eb = this.E[eb], out: number[] = [], cap = Math.hypot(x1 - x0, z1 - z0) * 3 + 400;
+    if (ea === eb && (sb >= sa || !Ea.one)) this.piece(out, ea, sa, sb);
+    else {
+      const dist = new Map<number, number>(), from = new Map<number, number>(), heap: [number, number][] = [], push = (c: number, nd: number, via: number) => { if (c > cap || c >= (dist.get(nd) ?? Infinity)) return; dist.set(nd, c); from.set(nd, via); heap.push([c, nd]); let i = heap.length - 1; while (i > 0) { const j = (i - 1) >> 1; if (heap[j][0] <= heap[i][0]) break; [heap[i], heap[j]] = [heap[j], heap[i]]; i = j; } };
+      const pop = () => { const top = heap[0], last = heap.pop()!; if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = i * 2 + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[i], heap[m]] = [heap[m], heap[i]]; i = m; } } return top; };
+      push(Ea.L - sa, Ea.b, -1); if (!Ea.one) push(sa, Ea.a, -2); let best = Infinity, end = -1;
+      while (heap.length) { const [c, nd] = pop(); if (c > (dist.get(nd) ?? Infinity)) continue; if (c >= best) break; if (nd === Eb.a && c + sb < best) { best = c + sb; end = nd; } if (nd === Eb.b && !Eb.one && c + Eb.L - sb < best) { best = c + Eb.L - sb; end = nd; } for (const de of this.adj[nd]) { const e = this.E[de >> 1], rev = de & 1; if (rev && e.one) continue; push(c + e.L, rev ? e.a : e.b, de); } }
+      if (end < 0) return null; const legs: number[] = []; let nd = end; for (;;) { const via = from.get(nd)!; if (via < 0) { legs.push(via); break; } legs.push(via); const e = this.E[via >> 1]; nd = via & 1 ? e.b : e.a; }
+      for (let i = legs.length - 1; i >= 0; i--) { const de = legs[i]; if (de === -1) this.piece(out, ea, sa, Ea.L); else if (de === -2) this.piece(out, ea, sa, 0); else { const e = this.E[de >> 1]; if (de & 1) this.piece(out, de >> 1, e.L, 0); else this.piece(out, de >> 1, 0, e.L); } }
+      if (end === Eb.a) this.piece(out, eb, 0, sb); else this.piece(out, eb, Eb.L, sb);
+    }
+    // drop repeated points, which would leave the line without a direction there
+    const q: number[] = []; for (let i = 0; i < out.length; i += 4) if (!q.length || Math.hypot(out[i] - q[q.length - 4], out[i + 1] - q[q.length - 3]) > 0.3) q.push(out[i], out[i + 1], out[i + 2], out[i + 3]);
+    return q.length >= 8 ? new Path(Float32Array.from(q)) : null;
+  }
+}
 export interface RailRoute { color: string; name: string; type: string; lines: Path[] }
 /** Rendered state of one moving thing. Displayed position chases observed fixes; it never invents new ones. */
 export interface Track { e: Entity; kind: EntityKind; x: number; y: number; z: number; hd: number; path: Path | null; s: number; s0: number; s1: number; x0: number; z0: number; y0: number; x1: number; z1: number; y1: number; t0: number; T: number; sgn: number; lastFix: number; gap: number; u: number; vx: number; vz: number; vy: number; seed: number; color: THREE.Color; model: string; born: number; trail: Float32Array; tn: number; ti: number; tt: number; fade: number; speed: number; fixes: number }
@@ -40,7 +79,9 @@ export class Fleet {
     for (const [id, r] of Object.entries<any>(d.rail)) this.rail[id] = { ...r, lines: r.lines.map((l: number[]) => new Path(Float32Array.from(l))) };
     for (const [id, ls] of Object.entries<any>(d.bus)) this.bus[id] = ls.map((l: number[]) => { const n = (l.length - 1) / 3, p = new Float32Array(n * 4); for (let i = 0; i < n; i++) { p[i * 4] = l[1 + i * 3]; p[i * 4 + 1] = l[2 + i * 3]; p[i * 4 + 2] = l[3 + i * 3]; } return new Path(p, l[0]); });
     this.buildLines(); for (const t of this.tracks.values()) this.snap(t, t.x1, t.z1);
+    fetch('/city/drive.json?v=' + this.en.city.version).then((r) => (r.ok ? r.json() : null)).then((g) => { if (g) this.streets = new Streets(g); }).catch(() => {});
   }
+  private streets: Streets | null = null;
   /** Route ribbons: quiet on the surface, dashed and x-rayed where they run underground. */
   private buildLines() {
     const P: number[] = [], C: number[] = [], A: number[] = [], Pu: number[] = [], Cu: number[] = [], Au: number[] = []; const W = 1;
@@ -54,6 +95,12 @@ export class Fleet {
     t.e = e; this.style(t); t.speed = e.speed ?? t.speed; if (e.t === t.lastFix && x === t.x1 && z === t.z1) return; const g = Math.max(800, e.t - t.lastFix); t.gap = t.gap * 0.6 + Math.min(g, 30000) * 0.4; t.lastFix = e.t; t.fixes++;
     if (DR.has(e.kind)) { const v = e.speed ?? 0, h = ((e.heading ?? t.hd) * Math.PI) / 180; t.vx = Math.sin(h) * v; t.vz = -Math.cos(h) * v; t.vy = Number(e.props.vr ?? 0) || 0; t.x1 = x; t.z1 = z; t.y1 = y; t.t0 = now; t.T = dur ?? Math.min(2500, t.gap); t.x0 = t.x; t.z0 = t.z; t.y0 = t.y; return; }
     const ox = t.x, oz = t.z; t.x0 = ox; t.z0 = oz; t.x1 = x; t.z1 = z; t.t0 = now; t.T = dur ?? Math.min(22000, Math.max(3000, t.gap * 1.08)); const op = t.path; this.snap(t, x, z); if (t.path && t.path === op) { t.s0 = t.s; const ds = t.s1 - t.s0; if (Math.abs(ds) > 2500) t.s0 = t.s1; else if (Math.abs(ds) > 12) t.sgn = Math.sign(ds); } else if (t.path) { const [s, d] = t.path.project(ox, oz); t.s0 = d < 260 ? s : t.s1; t.s = t.s0; const ds = t.s1 - t.s0; if (Math.abs(ds) > 2500) t.s0 = t.s1; else if (Math.abs(ds) > 6) t.sgn = Math.sign(ds); }
+    // Off its route line (a detour, a layover loop, the run back to the garage) a bus still keeps to streets. The same when a
+    // fix would send it more than a block backwards along a line that runs its own way: it has left that line, not reversed.
+    if ((t.kind === 'bus' || t.kind === 'shuttle') && this.streets) {
+      const mv = Math.hypot(x - ox, z - oz), back = !!t.path && t.path.dir >= 0 && t.path.dir === (t.e.props.dir as number) && t.s1 - t.s0 < -60;
+      if ((!t.path || back) && mv > 12 && mv < 3000) { const r = this.streets.route(ox, oz, x, z); if (r) { t.path = r; t.s = t.s0 = 0; t.s1 = r.len; t.sgn = 1; } }
+    }
     if (Math.hypot(x - ox, z - oz) > 4000) { t.x = t.x0 = x; t.z = t.z0 = z; }
   }
   private snap(t: Track, x: number, z: number) {

@@ -42,4 +42,14 @@ if [ ! -s "$G/misc/roadsurf.pkl" ]; then
   mkdir -p "$G/misc"
   "$V/bin/python" cities/new-haven/bake/fetch_roads.py "$G" || { rm -f "$G/misc/roadsurf.pkl" "$G/misc/roadsurf.pkl.part"; echo "road outlines: not fetched this time; the bake carries on without them"; }
 fi
-exec sh tools/bake/world.sh
+# who stops at each junction, from the state DOT's roadway inventory (about 18,000 approaches, under a minute once): the
+# simulated cars obey the real signals and stop signs. Without it the bake goes by mapped stop signs and the size of streets.
+if [ ! -s "$G/misc/approaches.pkl" ]; then
+  mkdir -p "$G/misc"
+  "$V/bin/python" cities/new-haven/bake/fetch_junctions.py "$G" || { rm -f "$G/misc/approaches.pkl" "$G/misc/approaches.pkl.part"; echo "junctions: not fetched this time; the bake carries on without them"; }
+fi
+sh tools/bake/world.sh
+# beside the tiles: the city's bike network as switchable layers, and a record for each building (year, use, floor area
+# and an estimate of its energy use: cities/new-haven/ENERGY.md). Either may fail without spoiling the bake.
+"$V/bin/python" cities/new-haven/bake/overlays.py "$G" "$OUT" || echo "overlays: not built this time"
+"$V/bin/python" cities/new-haven/bake/records.py "$G" "$OUT" || echo "records: not built this time"
