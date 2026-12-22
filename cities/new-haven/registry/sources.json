@@ -1570,7 +1570,7 @@
   "rateLimit": "not applicable: fetched once when the city is baked",
   "updateFrequency": "when the city is rebaked",
   "observedLatency": null,
-  "license": "No licence stated on the layer. To confirm before a public launch",
+  "license": "CC0",
   "class": "static",
   "status": "baked",
   "tested": {

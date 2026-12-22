@@ -24,7 +24,7 @@ const put = (m: Map<number, Car[]>, k: number, c: Car) => { const l = m.get(k); 
 export class Traffic {
   group = new THREE.Group(); on = true; cars: Car[] = []; dbg = { gone: 0 };
   private E: Edge[] = []; private NX = new Float32Array(0); private NZ = new Float32Array(0); private sig = new Uint8Array(0); private axis = new Float32Array(0); private rad = new Float32Array(0); private gMain = new Float32Array(0); private gl = 27; private grp = new Int32Array(0);
-  private ctl = new Uint8Array(0); private line = new Float32Array(0); private bIn = new Float32Array(0); private bOut = new Float32Array(0); private dead = new Uint8Array(0);
+  private ctl = new Uint8Array(0); private line = new Float32Array(0); private bIn = new Float32Array(0); private bOut = new Float32Array(0); private dead = new Uint8Array(0); private sa = new Float32Array(0); private sb = new Float32Array(0);
   private out: number[][] = []; private grid = new Map<number, number[]>(); private batch: Batch; private active: number[] = []; private activeLen = 0;
   private cx = 1e9; private cz = 1e9; private R = 0; private vis = 0; private fresh = true; private tick = 0;
   private M = new THREE.Matrix4(); private Q = new THREE.Quaternion(); private V = new THREE.Vector3(); private S = new THREE.Vector3(1, 1, 1); private Eu = new THREE.Euler();
@@ -56,6 +56,12 @@ export class Traffic {
       });
       this.E = E; const D = E.length * 2; this.ctl = new Uint8Array(D); this.line = new Float32Array(D); this.bIn = new Float32Array(D); this.bOut = new Float32Array(D); this.dead = new Uint8Array(D);
       for (let de = 0; de < D; de++) { this.bIn[de] = this.bearing(de, true); this.bOut[de] = this.bearing(de, false); const e = E[de >> 1]; this.line[de] = Math.max(e.L * 0.4, e.L - this.rad[this.endNode(de)]); }
+      // Where a two-way road parts into two one-way halves, the halves start from one point on the map, though on the ground each
+      // starts on its own side. Their cars are moved to the right there, easing back to the middle of the half over 30 m.
+      this.sa = new Float32Array(E.length); this.sb = new Float32Array(E.length);
+      for (let nd = 0; nd < n; nd++) { const A = arms[nd]; if (A.length < 3 || !A.some((o) => !E[o >> 1].one)) continue;
+        for (const i of A) for (const o of A) { const ei = E[i >> 1], eo = E[o >> 1]; if (i === o || !ei.one || !eo.one || !(i & 1) || o & 1) continue;      // i: a half that ends here; o: one that starts here
+          if (Math.cos(this.bOut[o] - this.bIn[i ^ 1]) < -0.8) { this.sb[i >> 1] = (ei.w - 0.5) / 2; this.sa[o >> 1] = (eo.w - 0.5) / 2; } } }
       // signals a few metres apart, as where a street crosses the two sides of a divided road, are one junction and change together
       this.grp = Int32Array.from({ length: n }, (_, i) => i); const root = (i: number): number => (this.grp[i] === i ? i : (this.grp[i] = root(this.grp[i])));
       for (const e of E) if (e.L < 45 && this.sig[e.a] === 1 && this.sig[e.b] === 1) { const a = root(e.a), b = root(e.b); if (a !== b) { if (best[a] <= best[b]) this.grp[b] = a; else this.grp[a] = b; } }
@@ -104,7 +110,7 @@ export class Traffic {
     const e = this.E[de >> 1], rev = de & 1, t = Math.min(e.L, Math.max(0, rev ? e.L - s : s)), S = e.s, p = e.p; let lo = 0, hi = S.length - 1;
     while (hi - lo > 1) { const m = (lo + hi) >> 1; if (S[m] <= t) lo = m; else hi = m; }
     const f = (t - S[lo]) / Math.max(1e-6, S[hi] - S[lo]), a = lo * 3, b = hi * 3; let dx = p[b] - p[a], dz = p[b + 2] - p[a + 2]; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l; if (rev) { dx = -dx; dz = -dz; }
-    const n = this.lanesOf(de), lw = Math.min(3.4, (e.w - 0.5) / (e.one ? n : n * 2)), off = e.one ? (lane - (n - 1) / 2) * lw : (lane + 0.5) * lw, P = this.P;
+    const n = this.lanesOf(de), lw = Math.min(3.4, (e.w - 0.5) / (e.one ? n : n * 2)), ease = (d: number) => { const u = Math.min(1, d / Math.min(30, e.L * 0.6)); return 1 - u * u * (3 - 2 * u); }, off = e.one ? (lane - (n - 1) / 2) * lw + this.sa[de >> 1] * ease(t) + this.sb[de >> 1] * ease(e.L - t) : (lane + 0.5) * lw, P = this.P;
     P.x = p[a] + (p[b] - p[a]) * f - dz * off; P.z = p[a + 2] + (p[b + 2] - p[a + 2]) * f + dx * off; P.y = p[a + 1] + (p[b + 1] - p[a + 1]) * f; P.dx = dx; P.dz = dz; return P;
   }
 
@@ -205,7 +211,7 @@ export class Traffic {
               // at an all-way stop, whoever stopped first goes first; a car that has sat for ten seconds is taken to be blocked and is passed over
               if (go && ctl === ALLWAY) for (const o of wait.get(nd) ?? []) if (o !== c && o.de !== de && o.next >= 0 && t - o.arr < 10 && (o.arr < c.arr || (o.arr === c.arr && o.seed < c.seed)) && this.clash(de, nx, lane, o.de, o.next, o.lane)) { go = false; c.why = 3; break; }
               // streets of equal standing that run together take turns: a car still on its way does not take the junction from one that has been waiting at it
-              if (go && ctl !== SIGNAL && d > 8) for (const o of wait.get(nd) ?? []) if (o !== c && o.de !== de && o.next >= 0 && this.ctl[o.de] <= ctl && t - o.arr > 1.5 && t - o.arr < 30 && this.clash(de, nx, lane, o.de, o.next, o.lane)) { go = false; c.why = 3; break; }
+              if (go && ctl !== SIGNAL) for (const o of wait.get(nd) ?? []) if (o !== c && o.de !== de && o.next >= 0 && this.ctl[o.de] <= ctl && (c.arr === 0 || o.arr < c.arr) && t - o.arr > 1.5 && t - o.arr < 30 && this.clash(de, nx, lane, o.de, o.next, o.lane)) { go = false; c.why = 3; break; }
               // nor drive onto a few metres of street that end at a red signal: the car would be left standing across this junction
               if (go && this.ctl[nx] === SIGNAL && this.line[nx] < this.clear(nd, nx) + 7 && !(this.phase(this.endNode(nx), nx, t) < this.gl - 2)) { go = false; c.why = 7; }
               if (go && q && q[0].v < 4 && q[0].s < this.clear(nd, nx) + 6.5) { go = false; c.why = 4; }               // no room on the far side: do not block the junction
@@ -217,9 +223,10 @@ export class Traffic {
         else if (!lead) { if (q) { gap = e.L - c.s + q[0].s - 5.4; lv = q[0].v; } else if (nx < 0 && this.out[nd].length > 0 && !e.one) gap = e.L - c.s - 2; }
         if (nx >= 0 && e.L - c.s < 18 && Math.cos(this.bOut[nx] - this.bIn[de]) < 0.8) v0 = Math.min(v0, 5.5);   // slow for a turn
         // whatever is physically just ahead and going the same way counts as the car in front, whichever street it is on
-        if (c.idle < 8) { const sx = Math.sin(c.hd), cz = -Math.cos(c.hd), gx = Math.floor(c.x / 8), gz = Math.floor(c.z / 8);
+        // (after eight seconds standing only a car that is itself waiting at a line still counts, so that nothing locks up)
+        { const sx = Math.sin(c.hd), cz = -Math.cos(c.hd), gx = Math.floor(c.x / 8), gz = Math.floor(c.z / 8);
           for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const o of near.get((gx + i) * 65536 + gz + j) ?? []) {
-            if (o === c || (o.de === c.de && o.lane === c.lane)) continue; const dx = o.x - c.x, dz = o.z - c.z, al = dx * sx + dz * cz; if (al <= 0.4 || al > 10 || Math.abs(dx * cz - dz * sx) > 1.6 || Math.cos(c.hd - o.hd) < 0.5) continue;
+            if (o === c || (o.de === c.de && o.lane === c.lane) || (c.idle >= 8 && o.why !== 1 && !o.arr)) continue; const dx = o.x - c.x, dz = o.z - c.z, al = dx * sx + dz * cz; if (al <= 0.4 || al > 10 || Math.abs(dx * cz - dz * sx) > 1.6 || Math.cos(c.hd - o.hd) < 0.5) continue;
             if (-(dx * Math.sin(o.hd) - dz * Math.cos(o.hd)) > 0.4 && o.seed > c.seed) continue;                 // each sees the other ahead: one of them goes
             if (al - 5.4 < gap) { gap = Math.max(0, al - 5.4); lv = o.v; }
           } }

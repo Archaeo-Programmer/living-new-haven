@@ -53,3 +53,6 @@ sh tools/bake/world.sh
 # and an estimate of its energy use: cities/new-haven/ENERGY.md). Either may fail without spoiling the bake.
 "$V/bin/python" cities/new-haven/bake/overlays.py "$G" "$OUT" || echo "overlays: not built this time"
 "$V/bin/python" cities/new-haven/bake/records.py "$G" "$OUT" || echo "records: not built this time"
+# the year each building was built, from those records, for the view of the city as it stood in a chosen year
+# (the step is the engine's own, kept with Boston's recipe; it reads only the baked tiles and records)
+npx tsx cities/boston/bake/years.ts "$OUT" || echo "years: not built this time"
