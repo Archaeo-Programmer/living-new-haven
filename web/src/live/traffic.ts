@@ -9,7 +9,7 @@ import { Batch, MODELS } from './models.ts';
 interface Edge { a: number; b: number; cl: number; lanes: number; one: boolean; w: number; stop: number; c: number[]; p: Float32Array; s: Float32Array; L: number }
 /** jn: the junction this car has been let into, with the way it came (jin) and the way it leaves (jout); pj, pin, pout, pl: the junction
     it is still clearing after moving on to the next street; arr: when it came to a stop at a junction's line; k: drawn size, 0 out of sight */
-interface Car { de: number; lane: number; s: number; v: number; next: number; col: THREE.Color; seed: number; hd: number; x: number; y: number; z: number; big: number; jn: number; jin: number; jout: number; pj: number; pin: number; pout: number; pl: number; arr: number; k: number; why: number }
+interface Car { de: number; lane: number; s: number; v: number; next: number; col: THREE.Color; seed: number; hd: number; x: number; y: number; z: number; big: number; jn: number; jin: number; jout: number; pj: number; pin: number; pout: number; pl: number; arr: number; k: number; why: number; /** seconds it has stood still */ idle: number }
 
 const SPEED = [26, 22, 13.5, 12.5, 11, 9];        // m/s by road class, motorway to residential
 const SPACING = [44, 44, 54, 54, 176, 176];       // metres between cars in a lane when traffic is at its fullest
@@ -85,6 +85,9 @@ export class Traffic {
         infer(); for (const o of A) { const r = rec(o); if (r === 1) set(o, FREE); else if (r === 2 || r === 4) set(o, STOP); else if (r === 3) set(o, YIELD); }
         const ins = A.filter(can); if (ins.length > 1 && ins.every((o) => this.ctl[inn(o)] === STOP)) for (const o of ins) set(o, ALLWAY);
       }
+      // the few metres of street between the two halves of one signalled junction are inside it: a car that has been let in does not
+      // meet a second signal there, it only waits for whatever is still crossing
+      E.forEach((e, i) => { if (e.L < 45 && this.sig[e.a] === 1 && this.sig[e.b] === 1 && root(e.a) === root(e.b)) for (const de of [i * 2, i * 2 + 1]) if (this.ctl[de] === SIGNAL) { this.ctl[de] = YIELD; this.line[de] = e.L / 2 + 2.2; } });   // and it waits in the middle of them, clear of both halves
       // where a street loses a lane the cars side by side have to take turns, so that is treated as a junction too
       for (let de = 0; de < D; de++) if (!this.ctl[de] && this.out[this.endNode(de)].some((o) => o !== (de ^ 1) && this.lanesOf(o) < this.lanesOf(de))) this.ctl[de] = FREE;
       // streets that lead only to a dead end are left empty, so that no car has to vanish at the end of one
@@ -171,6 +174,8 @@ export class Traffic {
     dt = Math.min(dt, 0.1); const t = nowMs / 1000, cars = this.cars, lanes = new Map<number, Car[]>(), occ = new Map<number, Car[]>(), wait = new Map<number, Car[]>();
     for (const c of cars) { put(lanes, c.de * 8 + c.lane, c); if (c.jn >= 0) put(occ, c.jn, c); if (c.pj >= 0 && c.pj !== c.jn) put(occ, c.pj, c); if (c.arr > 0 && c.jn < 0) put(wait, this.endNode(c.de), c); }
     for (const l of lanes.values()) l.sort((a, b) => a.s - b.s);
+    // where every car was a moment ago, by 8 m square: streets that run together before they join put cars of different streets in one place
+    const near = new Map<number, Car[]>(); for (const c of cars) put(near, Math.floor(c.x / 8) * 65536 + Math.floor(c.z / 8), c);
     // each car: how much clear road it has, then speed up or slow down to suit
     for (const [k, l] of lanes) {
       const de = k >> 3, lane = k & 7, e = this.E[de >> 1], nd = this.endNode(de), ctl = this.ctl[de], line = this.line[de];
@@ -178,6 +183,8 @@ export class Traffic {
         const c = l[i], lead = i < l.length - 1 ? l[i + 1] : null; let gap = lead ? lead.s - c.s - 5.4 : 1e9, lv = lead ? lead.v : 0, v0 = SPEED[e.cl] * (0.9 + 0.2 * rnd(c.seed + 3));
         if (c.next === -1) c.next = this.pickNext(de, c.seed + t);
         const nx = c.next, tl = nx >= 0 ? Math.min(lane, this.lanesOf(nx) - 1) : 0, q = nx >= 0 ? lanes.get(nx * 8 + tl) : undefined;
+        // held up short of the line, or with no room left beyond it: give the junction back
+        if (c.jn === nd && ctl !== 0 && c.s < line && (c.idle > 4 || (line - c.s > 14 ? c.v < 2 || (lead !== null && lead.s <= line + 1) : c.v < 0.5 && !!q && q[0].v < 1 && q[0].s < this.clear(nd, nx) + 6.5))) c.jn = -1;
         let go = ctl === 0 || c.jn === nd || nx < 0;
         if (!go && nx >= 0) {
           const d = line - c.s, left = this.turn(de, nx) > 0.6;
@@ -193,9 +200,12 @@ export class Traffic {
             c.why = !ok ? 1 : d > far ? 5 : 0;
             if (ok && d <= far) {
               go = true;
-              for (const o of occ.get(nd) ?? []) if (o !== c && (o.jn === nd ? this.clash(de, nx, lane, o.jin, o.jout, o.lane) : this.clash(de, nx, lane, o.pin, o.pout, o.pl))) { go = false; c.why = 2; break; }
+              // (a car that has stood six seconds in the junction or just beyond it is driven round, or everything locks up)
+              for (const o of occ.get(nd) ?? []) if (o !== c && !(o.idle > 6 && nx !== (o.jn === nd ? o.jout : o.pout)) && (o.jn === nd ? this.clash(de, nx, lane, o.jin, o.jout, o.lane) : this.clash(de, nx, lane, o.pin, o.pout, o.pl))) { go = false; c.why = 2; break; }
               // at an all-way stop, whoever stopped first goes first; a car that has sat for ten seconds is taken to be blocked and is passed over
               if (go && ctl === ALLWAY) for (const o of wait.get(nd) ?? []) if (o !== c && o.de !== de && o.next >= 0 && t - o.arr < 10 && (o.arr < c.arr || (o.arr === c.arr && o.seed < c.seed)) && this.clash(de, nx, lane, o.de, o.next, o.lane)) { go = false; c.why = 3; break; }
+              // streets of equal standing that run together take turns: a car still on its way does not take the junction from one that has been waiting at it
+              if (go && ctl !== SIGNAL && d > 8) for (const o of wait.get(nd) ?? []) if (o !== c && o.de !== de && o.next >= 0 && this.ctl[o.de] <= ctl && t - o.arr > 1.5 && t - o.arr < 30 && this.clash(de, nx, lane, o.de, o.next, o.lane)) { go = false; c.why = 3; break; }
               // nor drive onto a few metres of street that end at a red signal: the car would be left standing across this junction
               if (go && this.ctl[nx] === SIGNAL && this.line[nx] < this.clear(nd, nx) + 7 && !(this.phase(this.endNode(nx), nx, t) < this.gl - 2)) { go = false; c.why = 7; }
               if (go && q && q[0].v < 4 && q[0].s < this.clear(nd, nx) + 6.5) { go = false; c.why = 4; }               // no room on the far side: do not block the junction
@@ -206,20 +216,31 @@ export class Traffic {
         if (!go) { const g = line - c.s - 2.2; if (g < gap) { gap = g; lv = 0; } }
         else if (!lead) { if (q) { gap = e.L - c.s + q[0].s - 5.4; lv = q[0].v; } else if (nx < 0 && this.out[nd].length > 0 && !e.one) gap = e.L - c.s - 2; }
         if (nx >= 0 && e.L - c.s < 18 && Math.cos(this.bOut[nx] - this.bIn[de]) < 0.8) v0 = Math.min(v0, 5.5);   // slow for a turn
+        // whatever is physically just ahead and going the same way counts as the car in front, whichever street it is on
+        if (c.idle < 8) { const sx = Math.sin(c.hd), cz = -Math.cos(c.hd), gx = Math.floor(c.x / 8), gz = Math.floor(c.z / 8);
+          for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const o of near.get((gx + i) * 65536 + gz + j) ?? []) {
+            if (o === c || (o.de === c.de && o.lane === c.lane)) continue; const dx = o.x - c.x, dz = o.z - c.z, al = dx * sx + dz * cz; if (al <= 0.4 || al > 10 || Math.abs(dx * cz - dz * sx) > 1.6 || Math.cos(c.hd - o.hd) < 0.5) continue;
+            if (-(dx * Math.sin(o.hd) - dz * Math.cos(o.hd)) > 0.4 && o.seed > c.seed) continue;                 // each sees the other ahead: one of them goes
+            if (al - 5.4 < gap) { gap = Math.max(0, al - 5.4); lv = o.v; }
+          } }
         // keep a gap that grows with speed and with how fast the car ahead is being caught; and never close the last of it, whatever the speed
         const want = 1.6 + Math.max(0, c.v * 1.15 + c.v * (c.v - lv) / 5.8), a = gap < 0.3 ? -8 : 2.4 * (1 - (c.v / v0) ** 4 - (want / Math.max(gap, 0.3)) ** 2);
-        c.v = Math.min(v0 * 1.1, Math.max(0, c.v + Math.max(a, -8) * dt)); if (gap < 1e8) c.v = Math.min(c.v, Math.max(0, gap - 0.4) / dt); c.s += c.v * dt;
+        c.v = Math.min(v0 * 1.1, Math.max(0, c.v + Math.max(a, -8) * dt)); if (gap < 1e8) c.v = Math.min(c.v, Math.max(0, gap - 0.4) / dt); c.s += c.v * dt; c.idle = c.v < 0.3 ? c.idle + dt : 0;
       }
     }
     // move on to the next street, leave where a road runs off the map or out of reach, and place every car
     let n = 0;
     for (const c of cars) {
       let e = this.E[c.de >> 1];
-      if (c.next < 0 && !e.one && c.s > e.L - 4 && c.v < 0.5) { c.de ^= 1; c.s = 0; c.next = -1; c.jn = -1; c.arr = 0; }          // nowhere to go on: turn round
+      if (c.next < 0 && !e.one && c.s > e.L - 4 && c.v < 0.5 && !lanes.get((c.de ^ 1) * 8)?.some((o) => o.s < 9)) { c.de ^= 1; c.s = 0; c.next = -1; c.jn = -1; c.arr = 0; }          // nowhere to go on: turn round
       else if (c.s >= e.L) {
         if (c.next < 0) { if (c.k > 0.05) this.dbg.gone++; continue; }
-        c.pj = this.endNode(c.de); c.pin = c.de; c.pout = c.next; c.pl = c.lane; c.jn = -1; c.arr = 0;
-        c.s -= e.L; c.de = c.next; c.next = -1; e = this.E[c.de >> 1]; c.lane = Math.min(c.lane, this.lanesOf(c.de) - 1); c.s = Math.min(c.s, e.L - 0.01);
+        const tl = Math.min(c.lane, this.lanesOf(c.next) - 1), ahead = lanes.get(c.next * 8 + tl);
+        if (ahead?.some((o) => o !== c && o.s < c.s - e.L + 5.2)) { c.s = e.L - 0.01; c.v = 0; }   // the street ahead is full to its very start: wait here, never on top of a car
+        else {
+          c.pj = this.endNode(c.de); c.pin = c.de; c.pout = c.next; c.pl = c.lane; c.jn = -1; c.arr = 0;
+          c.s -= e.L; c.de = c.next; c.next = -1; e = this.E[c.de >> 1]; c.lane = Math.min(c.lane, this.lanesOf(c.de) - 1); c.s = Math.min(c.s, e.L - 0.01); put(lanes, c.de * 8 + c.lane, c);
+        }
       }
       if (c.pj >= 0 && c.s > this.clear(c.pj, c.de)) c.pj = -1;
       const P = this.where(c), far = Math.hypot(P.x - this.cx, P.z - this.cz); if (far > this.R + 60) continue;
@@ -229,10 +250,11 @@ export class Traffic {
       this.Eu.set(0, -c.hd, 0); this.Q.setFromEuler(this.Eu); this.V.set(c.x, c.y, c.z); this.S.set(c.k, c.k, c.big * c.k); this.M.compose(this.V, this.Q, this.S); this.batch.add(this.M, c.col, c.seed, 0);
     }
     cars.length = n; this.batch.flush();
-    // the signals themselves: a mast at the line of every street that meets one, showing what the cars on it are obeying
+    // the signals themselves: for every street that meets one, a mast on the far side of the junction, where American signals hang,
+    // showing what the cars on that street are obeying
     for (const de of this.active) {
       if (this.ctl[de] !== SIGNAL) continue; let m = this.masts.get(de);
-      if (!m) { const P = this.place(de, this.line[de] + 1.5, this.lanesOf(de)); const e = this.E[de >> 1], side = e.one ? -0.5 : 0, lw = Math.min(3.4, (e.w - 0.5) / (e.one ? this.lanesOf(de) : this.lanesOf(de) * 2)); m = [P.x + P.dz * lw * side + -P.dz * 0.9, P.y, P.z - P.dx * lw * side + P.dx * 0.9, Math.atan2(P.dx, -P.dz)]; this.masts.set(de, m); }
+      if (!m) { const P = this.place(de, this.line[de] + 1.5, this.lanesOf(de)); const e = this.E[de >> 1], side = e.one ? -0.5 : 0, lw = Math.min(3.4, (e.w - 0.5) / (e.one ? this.lanesOf(de) : this.lanesOf(de) * 2)); const fw = e.L - this.line[de] - 1.5 + this.rad[this.endNode(de)] + 1.5, fx = P.x + P.dx * fw, fz = P.z + P.dz * fw; m = [fx + P.dz * lw * side + -P.dz * 0.9, this.en.city.height(fx, fz), fz - P.dx * lw * side + P.dx * 0.9, Math.atan2(P.dx, -P.dz)]; this.masts.set(de, m); }
       const far = Math.hypot(m[0] - this.cx, m[2] - this.cz); if (far > this.vis) continue;
       const ph = this.phase(this.endNode(de), de, t), st = ph < this.gl - 3 ? 2 : ph < this.gl ? 1 : 0;
       this.Eu.set(0, -m[3], 0); this.Q.setFromEuler(this.Eu); this.V.set(m[0], m[1], m[2]); this.S.set(1, 1, 1); this.M.compose(this.V, this.Q, this.S); this.lights[st].add(this.M, LAMP[st], de, 0);
@@ -245,7 +267,7 @@ export class Traffic {
         const de = this.active[Math.floor(Math.random() * this.active.length)], e = this.E[de >> 1]; if (Math.random() > Math.min(1, e.L / 120) * (44 / SPACING[e.cl])) continue;
         const s = Math.random() * Math.max(0, this.line[de] - 8), lane = Math.floor(Math.random() * this.lanesOf(de)), P = this.place(de, s, lane); if (!this.fresh && Math.hypot(P.x - this.cx, P.z - this.cz) < this.vis + 5) continue;
         const l = lanes.get(de * 8 + lane); if (l?.some((o) => Math.abs(o.s - s) < 16)) continue;
-        const seed = Math.random() * 1000, c: Car = { de, lane, s, v: SPEED[e.cl] * 0.5, next: -1, col: new THREE.Color(PAINT[Math.floor(rnd(seed) * PAINT.length)]), seed, hd: Math.atan2(P.dx, -P.dz), x: P.x, y: P.y, z: P.z, big: rnd(seed + 9) > 0.93 ? 1.3 : 1, jn: -1, jin: -1, jout: -1, pj: -1, pin: -1, pout: -1, pl: 0, arr: 0, k: 0, why: 0 };
+        const seed = Math.random() * 1000, c: Car = { de, lane, s, v: SPEED[e.cl] * 0.5, next: -1, col: new THREE.Color(PAINT[Math.floor(rnd(seed) * PAINT.length)]), seed, hd: Math.atan2(P.dx, -P.dz), x: P.x, y: P.y, z: P.z, big: rnd(seed + 9) > 0.93 ? 1.3 : 1, jn: -1, jin: -1, jout: -1, pj: -1, pin: -1, pout: -1, pl: 0, arr: 0, k: 0, why: 0, idle: 0 };
         cars.push(c); put(lanes, de * 8 + lane, c);
       }
       for (let i = Math.min(8, cars.length - Math.ceil(target * 1.2 + 10)); i > 0; i--) { const j = Math.floor(Math.random() * cars.length); if (cars[j].k < 0.02) cars.splice(j, 1); }
